@@ -53,3 +53,13 @@ Add a dedicated pitch backend conforming to the PitchEngine constructor and note
 ## Known limits and operational risks
 
 The app is batch oriented and currently blocks close during inference, with no hard cancel; batch mode supports stopping between files. Demucs subprocess logs are captured until completion; first download and long songs may take a while. FFT work is chunked but audio and spectra still occupy RAM, so very long songs may require more memory. Separation/model artifacts can result in missing or false notes. CoreML and MPS are independent runtimes; actual Mac support is not validated. The upstream model stack is old; use only official model artifacts and avoid exposing this application as an internet-facing service.
+
+## Visual processing feedback (v0.1.5)
+
+`visual_state.py` maps actual progress-stage messages to a small state machine
+and tracks completed instrument names. `preloader.py` renders a silent
+illustration on the GUI thread, with a 50 ms Qt timer and a pause control. The
+GUI swaps the diagram for the result table during the job and restores it
+on completion/error. The batch running signal resets the illustration before
+each file. Model subprocesses and export logic are unchanged. No audio is
+generated or read by the visualizer.

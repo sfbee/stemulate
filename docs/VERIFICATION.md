@@ -66,3 +66,11 @@ The full installer passed simulated fresh-install, upgrade, checksum and
 rollback checks. The offline updater passed simulated install/verify
 rollback and both legacy and current installation root checks; the actual
 0.1.3 to 0.1.4 wheel upgrade succeeded in the Linux test environment.
+
+## v0.1.5 signal-flow preloader
+31 core tests passed on Python 3.12 with NumPy 1.26.4. The Qt 6.8.3 offscreen
+preloader test rendered the widget, checked timer pause/resume, active and
+completed stem state, per-file reset, and timer stop on hide/completion.
+The single and batch GUI workflow tests passed with the preloader active and
+the result view restored after processing. No real audio or animation
+benchmark on macOS was performed.

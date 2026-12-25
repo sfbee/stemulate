@@ -186,3 +186,21 @@ new caches use .stemulate-cache. The manifest schema and cache key are unchanged
   available if you explicitly select the old output folder.
 - CLI: `stemulate-cli transcribe "/path/to/wav folder" --batch --output ~/Stemulate --device cpu`.
   The command returns nonzero if any file fails; successful projects remain.
+
+## v0.1.5 — animated signal-flow preloader
+
+During a job, the disabled transcription settings temporarily give way to
+an animated signal-flow diagram. The schematic mixed waveform fans out into
+color-coded instrument lanes during separation. Actual transcription events
+highlight the currently processed instrument and mark only reported completed
+tracks; export events animate the paths toward MIDI and tablature. Cached and
+supplied stems skip the separation animation if the pipeline skips separation.
+The diagram resets for each batch job, and the normal results view returns
+when processing finishes or fails.
+
+The waveform glyphs and moving particles are illustrative, not extracted
+waveforms, detected notes, audio playback, or a second progress estimate.
+The existing progress bar and status remain the sources of actual job progress.
+Pause animation at any time without stopping inference; the visual state still
+updates. The drawing uses Qt's painter and a 20 fps timer active only while the
+preloader is visible, unpaused, and processing. No new dependencies are needed.

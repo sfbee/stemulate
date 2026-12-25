@@ -37,11 +37,15 @@ with tempfile.TemporaryDirectory() as d:
         window.batch.setChecked(True); window.device.setCurrentText("cpu")
         for name, box in window.instruments.items(): box.setChecked(name=="bass")
         window.start.click()
+        assert window.result_stack.currentWidget() is window.preloader
+        assert window.preloader.timer.isActive()
         timer=QTimer(window); deadline=QTimer(window); deadline.setSingleShot(True)
         def poll():
             if window.worker is not None:return
             try:
                 assert "2 saved" in window.status.text(),window.status.text()
+                assert window.result_stack.currentWidget() is window.table
+                assert not window.preloader.timer.isActive()
                 assert window.progress.value()==100
                 assert [window.queue.item(i,1).text() for i in range(3)]==["Saved","Failed","Saved"]
                 assert len(window.batch_projects)==2

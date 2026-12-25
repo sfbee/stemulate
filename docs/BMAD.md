@@ -64,3 +64,10 @@ Source in local Git; MIT license; documented constraints; named input routing; r
   in the system file manager; migrate only the legacy default save directory.
   Acceptance: paths with spaces and ampersands are valid clickable links,
   custom destination remains unchanged, existing projects are not moved.
+
+## v0.1.5 story: illustrative dissection preloader
+- S11: During a transcription, visualize mixed audio splitting into instrument
+  lanes and then passing through transcription and export. Acceptance:
+  actual stage and active stem drive the visualization; batch resets per file;
+  stop timer on hide, pause, completion or error; no additional model or audio
+  dependency; no implication that decorative signals are measured waveforms.

@@ -15,7 +15,8 @@ def main(*, on_ready=None):
         from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
             QFormLayout, QLabel, QLineEdit, QPushButton, QFileDialog, QComboBox, QDoubleSpinBox,
             QSpinBox, QTextBrowser, QGroupBox, QMessageBox, QProgressBar, QTableWidget,
-            QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox)
+            QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox, QStackedWidget, QSizePolicy)
+        from .preloader import SignalPreloader
     except ImportError:
         print("Install the desktop extra: pip install '.[desktop]'", file=sys.stderr)
         return 1
@@ -157,12 +158,21 @@ def main(*, on_ready=None):
             self.table.setHorizontalHeaderLabels(["Stem", "Notes", "Transcription engine", "Unplaced tab notes"])
             self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
             self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-            layout.addWidget(self.table, 1)
+            self.preloader = SignalPreloader()
+            self.result_stack = QStackedWidget()
+            self.result_stack.addWidget(self.table)
+            self.result_stack.addWidget(self.preloader)
+            self.result_stack.setCurrentWidget(self.table)
+            # A hidden animation must not increase the idle window minimum size.
+            self.result_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+            self.result_stack.setMinimumHeight(90)
+            layout.addWidget(self.result_stack, 1)
             self.console = QTextBrowser(); self.console.setReadOnly(True)
             self.console.document().setMaximumBlockCount(1200); self.console.setMaximumHeight(120)
             self.console.setOpenLinks(False); self.console.setOpenExternalLinks(False)
             self.console.anchorClicked.connect(self.open_saved_path)
             layout.addWidget(self.console)
+            self.main_layout = layout
             warning = QLabel("Estimates only: mixed and layered instruments are not always separable. Drum inference and six-stem separation are experimental.")
             warning.setWordWrap(True); layout.addWidget(warning)
             self.restore_preferences()
@@ -232,6 +242,7 @@ def main(*, on_ready=None):
                 return
             self.progress.setValue(pct)
             self.stage = stage
+            self.preloader.advance(stage)
             self.eta = eta
             self.eta_at = time.monotonic()
             self.update_status()
@@ -306,6 +317,16 @@ def main(*, on_ready=None):
             self.start.setEnabled(False); self.settings.setEnabled(False); self.panel.setEnabled(False)
             self.progress.setRange(0,100); self.progress.setValue(0)
             self.started = time.monotonic(); self.stage = "Preparing input"; self.eta = None; self.timer.start(); self.update_status()
+            self.animation_lanes = (STEMS if cfg.separator == "htdemucs_6s" or (cfg.source.is_dir() and files is None)
+                                    else tuple(name for name in STEMS if name not in ("guitar", "piano")))
+            self.animation_selected = cfg.instruments
+            self.preloader.begin(self.animation_lanes, self.animation_selected, cfg.source.is_dir() and files is None)
+            self.settings.hide()
+            self.result_stack.setMinimumHeight(252)
+            self.result_stack.setCurrentWidget(self.preloader)
+            self.console.setMaximumHeight(260)
+            self.main_layout.setStretchFactor(self.console,1)
+            self.preloader.start()
             self.worker = Worker(cfg, files)
             self.worker.progress.connect(self.on_log)
             self.worker.measured.connect(self.on_progress)
@@ -339,6 +360,8 @@ def main(*, on_ready=None):
                 self.stop.setEnabled(False)
                 self.append_log("Stop requested; the active file will finish before the queue stops.")
         def batch_item(self, index, status, item):
+            if status == "Running":
+                self.preloader.begin(self.animation_lanes, self.animation_selected)
             self.queue.item(index, 1).setText(status)
             if item is not None:
                 if item.project is not None:
@@ -363,13 +386,22 @@ def main(*, on_ready=None):
         def open_batch_output(self):
             if self.batch_output is not None:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.batch_output)))
+        def restore_results_view(self):
+            self.preloader.stop()
+            self.result_stack.setCurrentWidget(self.table)
+            self.result_stack.setMinimumHeight(90)
+            self.console.setMaximumHeight(120)
+            self.main_layout.setStretchFactor(self.console,0)
+            self.settings.show()
         def error(self, message):
+            self.restore_results_view()
             self.status.setText("Transcription failed. See log.")
             self.append_log(message)
             self.timer.stop(); self.started = 0.0
             self.progress.setRange(0,100); self.progress.setValue(0)
             QMessageBox.critical(self, "Transcription failed", message)
         def finished(self):
+            self.restore_results_view()
             self.start.setEnabled(True); self.settings.setEnabled(True); self.panel.setEnabled(True)
             self.worker.deleteLater(); self.worker = None
             self.stop.setEnabled(False)

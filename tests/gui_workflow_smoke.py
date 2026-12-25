@@ -29,6 +29,8 @@ with tempfile.TemporaryDirectory() as d:
         window.bpm.setValue(183)
         for name, box in window.instruments.items(): box.setChecked(name=="bass")
         window.start.click()
+        assert window.result_stack.currentWidget() is window.preloader
+        assert window.preloader.timer.isActive()
         step=0
         timer=QTimer(window);deadline=QTimer(window);deadline.setSingleShot(True)
         def poll():
@@ -36,6 +38,8 @@ with tempfile.TemporaryDirectory() as d:
             if window.worker is not None:return
             try:
                 assert window.project and window.project.exists(),window.status.text()
+                assert window.result_stack.currentWidget() is window.table
+                assert not window.preloader.timer.isActive()
                 assert window.progress.value()==100
                 assert window.table.rowCount()==1
                 if step==0:
