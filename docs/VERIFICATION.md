@@ -101,3 +101,14 @@ native MPS operator repair is made.
   executable launcher, engine shell syntax and setup-stage JS tests verified.
 - Native AppKit setup execution, macOS Dock rendering and real Apple Silicon
   inference remain unverified in this environment. No model changes were made.
+
+## v0.1.9 — AppleDouble metadata exclusion
+
+38 core unit tests passed, including paired and orphaned AppleDouble files,
+uppercase WAV extensions, sidecar-only folders, explicit sidecar selection
+and confirmation that sidecars remain untouched. The Qt GUI batch smoke test
+passed with four sidecars, two valid cached silent WAV files and one corrupt
+ordinary WAV; only the three ordinary WAVs entered the queue.
+Installer bundle ZIP integrity, both wheel hashes, shell syntax and JS stage
+parser passed. Native macOS installation and real model inference are not
+verified in the Linux environment; inference code is unchanged.

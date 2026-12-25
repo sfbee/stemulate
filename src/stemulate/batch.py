@@ -2,15 +2,16 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 from .job_worker import run_job
+from .domain import is_appledouble
 from .progress import decode
 
 def discover_wavs(folder: Path) -> tuple[Path, ...]:
     if not folder.is_dir():
         raise ValueError("Choose an existing WAV batch folder.")
-    files = tuple(sorted((p for p in folder.iterdir() if p.is_file() and p.suffix.casefold() == ".wav"),
+    files = tuple(sorted((p for p in folder.iterdir() if not is_appledouble(p) and p.is_file() and p.suffix.casefold() == ".wav"),
                          key=lambda p: (p.name.casefold(), p.name)))
     if not files:
-        raise ValueError("No WAV files found directly in this folder.")
+        raise ValueError("No WAV files found directly in this folder (macOS ._ metadata files are ignored).")
     return files
 
 @dataclass(frozen=True)

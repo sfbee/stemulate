@@ -3,6 +3,11 @@ from math import isfinite
 from pathlib import Path
 
 AUDIO_EXTS = {".wav", ".mp3", ".flac", ".aiff", ".aif", ".m4a", ".ogg", ".aac"}
+
+def is_appledouble(path: Path) -> bool:
+    """macOS AppleDouble sidecar names are metadata, not source audio."""
+    return path.name.startswith("._")
+
 STEMS = ("drums", "bass", "guitar", "piano", "vocals", "other")
 PROGRAMS = {"bass": 33, "guitar": 27, "piano": 0, "vocals": 53, "other": 0}
 GUITAR = (40, 45, 50, 55, 59, 64)
@@ -43,6 +48,8 @@ class Config:
             raise ValueError("Select at least one valid instrument.")
         if not self.source.exists():
             raise ValueError("Choose an existing local audio file or stem folder.")
+        if self.source.is_file() and is_appledouble(self.source):
+            raise ValueError("This is a macOS AppleDouble metadata file. Choose the actual audio file without the ._ prefix.")
         if self.source.is_file() and self.source.suffix.lower() not in AUDIO_EXTS:
             raise ValueError("Unsupported audio extension.")
         if not (self.source.is_file() or self.source.is_dir()):

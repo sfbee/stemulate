@@ -1,8 +1,8 @@
-Stemulate 0.1.8 — Graphical macOS Setup
+Stemulate 0.1.9 — Graphical macOS Setup
 ======================================
 1. Quit Stemulate and let any transcription finish.
 2. Extract the ZIP and double-click Install Stemulate.app.
-3. Choose Quick offline update (available when the installer detects 0.1.7)
+3. Choose Quick offline update (available when the installer detects 0.1.8)
    or Full install / repair. Click Install or Update.
 4. Watch the status and log. Click Open Stemulate when setup succeeds.
 

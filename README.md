@@ -1,6 +1,6 @@
 # Stemulate
 
-**v0.1.8 • MIT • local song-to-MIDI and tablature workstation**
+**v0.1.9 • MIT • local song-to-MIDI and tablature workstation**
 
 Stemulate transcribes audio data into midi files and individual instrument stems.
 
@@ -278,3 +278,13 @@ The transcription engine, project paths and file formats are unchanged.
 Use the graphical setup bundle for a quick offline update from 0.1.7, or full
 install/repair for older versions. No new runtime dependencies are required
 for the visual refresh.
+
+## v0.1.9 — macOS metadata sidecar filter
+
+WAV batch discovery now ignores macOS AppleDouble files whose names begin
+with `._`. These are filesystem metadata, not recordings, and may be
+present beside their real WAV files on external drives and network shares.
+They are excluded from the queue, album-tag sampling and batch totals.
+Explicit selection of a sidecar produces a clear validation error instead
+of attempting inference. Original audio and sidecars remain untouched.
+The GUI installer supports an offline update from v0.1.8.

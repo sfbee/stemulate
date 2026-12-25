@@ -25,6 +25,8 @@ with tempfile.TemporaryDirectory() as d:
         cache.write_cache(out/".stemulate-cache",cache.key_for(path,"htdemucs_6s"),"htdemucs_6s",
                           {name:path for name in STEMS},"cpu",lambda _:None)
     (source/"02.wav").write_text("bad WAV")
+    for name in ("._01.wav", "._02.wav", "._03.WAV", "._orphan.wav"):
+        (source/name).write_bytes(bytes.fromhex("00051607") + bytes(32))
     failures=[]
     # Simulate the failure without loading Demucs; genuine jobs for the two silent cached WAVs.
     from stemulate.job_worker import run_job
@@ -49,6 +51,9 @@ with tempfile.TemporaryDirectory() as d:
                 assert window.progress.value()==100
                 assert [window.queue.item(i,1).text() for i in range(3)]==["Saved","Failed","Saved"]
                 assert len(window.batch_projects)==2
+                assert window.queue.rowCount()==3
+                assert all(not window.queue.item(i,0).text().startswith("._") for i in range(3))
+                assert (source/"._orphan.wav").is_file()
                 window.queue.selectRow(2)
                 assert window.project==window.batch_projects[2]
                 assert window.table.rowCount()==1 and window.reuse.isEnabled()

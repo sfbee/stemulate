@@ -18,6 +18,29 @@ class BatchTests(unittest.TestCase):
             self.assertEqual([p.name for p in discover_wavs(folder)], ["A.WAV", "bass.wav", "z.wav"])
             with self.assertRaisesRegex(ValueError, "folder"):
                 discover_wavs(folder/"z.wav")
+    def test_appledouble_sidecars_are_not_audio(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            # AppleDouble magic followed by dummy metadata; these are not WAVs.
+            for name in ("._01 Song.wav", "._02 Song.WAV", "._orphan.wav"):
+                (folder/name).write_bytes(bytes.fromhex("00051607") + bytes(32))
+            with self.assertRaisesRegex(ValueError, "metadata files are ignored"):
+                discover_wavs(folder)
+            for name in ("01 Song.wav", "02 Song.WAV"):
+                (folder/name).touch()
+            files = discover_wavs(folder)
+            self.assertEqual([p.name for p in files], ["01 Song.wav", "02 Song.WAV"])
+            calls = []
+            def runner(cfg, log):
+                calls.append(cfg.source)
+                return folder/"output"/cfg.source.stem
+            result = run_batch(Config(folder, folder/"output"), files, lambda _: None, runner=runner)
+            self.assertEqual(calls, list(files))
+            self.assertEqual((result.total, result.succeeded, result.failed), (2, 2, 0))
+            self.assertTrue((folder/"._orphan.wav").is_file())
+            with self.assertRaisesRegex(ValueError, "AppleDouble metadata file"):
+                Config(folder/"._01 Song.wav", folder/"output").validate()
+
     def test_failure_progress_fallback_and_settings(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)

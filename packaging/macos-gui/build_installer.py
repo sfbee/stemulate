@@ -6,8 +6,8 @@ import plistlib
 import shutil
 import zipfile
 
-VERSION="0.1.8"
-PRIOR="0.1.7"
+VERSION="0.1.9"
+PRIOR="0.1.8"
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parent.parent
 
@@ -32,7 +32,7 @@ def main():
     plist={"CFBundleExecutable":"StemulateSetup","CFBundleIdentifier":"org.stemulate.setup",
            "CFBundleName":"Stemulate Setup","CFBundleDisplayName":"Stemulate Setup",
            "CFBundlePackageType":"APPL","CFBundleShortVersionString":VERSION,
-           "CFBundleVersion":"9","CFBundleIconFile":"setup.icns","LSMinimumSystemVersion":"12.0",
+           "CFBundleVersion":"10","CFBundleIconFile":"setup.icns","LSMinimumSystemVersion":"12.0",
            "NSHighResolutionCapable":True}
     (contents/"Info.plist").write_bytes(plistlib.dumps(plist))
     for src,dst in (("launcher",mac/"StemulateSetup"),("setup.js",res/"setup.js"),
@@ -58,7 +58,7 @@ def main():
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 RES="$HERE/Install Stemulate.app/Contents/Resources"
-printf 'Choose [g] graphical setup, [i] full Terminal install/repair, [u] quick Terminal update from 0.1.7: '
+printf 'Choose [g] graphical setup, [i] full Terminal install/repair, [u] quick Terminal update from 0.1.8: '
 read -r choice
 case "$choice" in
  g|G) exec "$HERE/Install Stemulate.app/Contents/MacOS/StemulateSetup";;

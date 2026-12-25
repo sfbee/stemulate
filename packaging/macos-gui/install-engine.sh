@@ -31,7 +31,7 @@ fi
 APPS="$HOME/Applications"
 APP="$APPS/Stemulate.app"
 BUNDLE_ID="org.stemulate.local"
-VERSION="0.1.8"
+VERSION="0.1.9"
 RELEASE=""
 APP_STAGE=""
 LOCK=""
@@ -175,11 +175,11 @@ ENV="$RELEASE/venv"
 "$PYTHON" -m venv "$ENV"
 (
   cd "$SRC"
-  "$ENV/bin/python" -m pip install --disable-pip-version-check --constraint requirements-macos-arm64.txt './stemulate-0.1.8-py3-none-any.whl[desktop,models,mcp]'
+  "$ENV/bin/python" -m pip install --disable-pip-version-check --constraint requirements-macos-arm64.txt './stemulate-0.1.9-py3-none-any.whl[desktop,models,mcp]'
 )
 "$ENV/bin/python" -m pip check
 "$ENV/bin/python" -m stemulate.cli doctor
-"$ENV/bin/python" -c 'from importlib.metadata import version; assert version("stemulate")=="0.1.8"; import stemulate.gui,stemulate.job_worker,stemulate.cache; print("Stemulate package verified:",version("stemulate"))'
+"$ENV/bin/python" -c 'from importlib.metadata import version; assert version("stemulate")=="0.1.9"; import stemulate.gui,stemulate.job_worker,stemulate.cache; print("Stemulate package verified:",version("stemulate"))'
 
 echo "[5/6] Downloading official model checkpoints and checking imports"
 "$ENV/bin/python" - <<'PY'
@@ -216,8 +216,8 @@ cat > "$STAGED/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>Stemulate</string>
   <key>CFBundleDisplayName</key><string>Stemulate</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.8</string>
-  <key>CFBundleVersion</key><string>9</string>
+  <key>CFBundleShortVersionString</key><string>0.1.9</string>
+  <key>CFBundleVersion</key><string>10</string>
   <key>CFBundleIconFile</key><string>Stemulate.icns</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
