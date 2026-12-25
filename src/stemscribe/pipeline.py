@@ -85,7 +85,7 @@ def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
                     pitch = pitch_factory(cfg.pitch_runtime, log)
                 tuning = cfg.guitar if name == "guitar" else cfg.bass if name == "bass" else None
                 notes = pitch.notes(name, wav, tuning)
-                engine = "Basic Pitch (instrument profile)"
+                engine = "Basic Pitch (isolated ONNX CPU; windowed)"
             # Never invent events after the recorded stem ends.
             notes = sorted([Note(n.start, min(n.end, duration), n.pitch, n.velocity)
                             for n in notes if n.start < duration], key=lambda n: (n.start, n.pitch))
@@ -114,7 +114,8 @@ def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
                     "guitar_tuning": cfg.guitar, "bass_tuning": cfg.bass, "max_fret": cfg.max_fret,
                     "drum_map": mapping, "warnings": ["Transcription is an estimate; residual other may include multiple instruments.",
                     "String/fret positions are inferred; exact fingering cannot be recovered.",
-                    "Pitch bends and tempo changes are not exported."] }
+                    "Pitch bends and tempo changes are not exported.",
+                    "Long stems use overlapping pitch windows; notes crossing windows may vary in estimated duration."] }
         if cfg.source.is_file() and cfg.separator == "htdemucs_6s":
             manifest["warnings"].append("Six-stem separation is experimental, especially piano.")
         if "drums" in tracks and not cfg.drum_adapter:

@@ -29,7 +29,7 @@ def main(argv=None):
     p.add_argument("--bpm", type=float, default=120)
     p.add_argument("--device", choices=["auto", "cpu", "mps"], default="auto")
     p.add_argument("--separator", choices=["htdemucs_6s", "htdemucs"], default="htdemucs_6s")
-    p.add_argument("--pitch-runtime", choices=["auto", "cpu"], default="auto")
+    p.add_argument("--pitch-runtime", choices=["auto", "cpu"], default="cpu")
     p.add_argument("--guitar", type=tuning, default=GUITAR)
     p.add_argument("--bass", type=tuning, default=BASS)
     p.add_argument("--max-fret", type=int, default=24)

@@ -28,7 +28,7 @@ class Config:
     bpm: float = 120
     device: str = "auto"
     separator: str = "htdemucs_6s"
-    pitch_runtime: str = "auto"
+    pitch_runtime: str = "cpu"
     guitar: tuple[int, ...] = GUITAR
     bass: tuple[int, ...] = BASS
     max_fret: int = 24

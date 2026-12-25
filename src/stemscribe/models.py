@@ -77,42 +77,43 @@ def load_mono(path):
     return data.reshape(-1, count).mean(axis=1) / 32768, rate
 
 class PitchEngine:
+    """Run each pitched stem in its own process; a crash cannot kill the UI."""
     def __init__(self, runtime, log):
         require("basic_pitch", "models")
-        from basic_pitch import ICASSP_2022_MODEL_PATH, FilenameSuffix, build_icassp_2022_model_path
-        from basic_pitch.inference import Model, predict
-        self.predict = predict
-        self.cpu_path = build_icassp_2022_model_path(FilenameSuffix.onnx)
+        self.runtime = runtime
         self.log = log
-        self.using_cpu = runtime == "cpu"
-        try:
-            self.model = Model(self.cpu_path if self.using_cpu else ICASSP_2022_MODEL_PATH)
-        except Exception:
-            if self.using_cpu:
-                raise
-            self.fallback(Model)
-    def fallback(self, model_cls):
-        self.log("Default pitch runtime failed; retrying with the bundled ONNX model.")
-        self.model = model_cls(self.cpu_path)
         self.using_cpu = True
+
     def notes(self, name, path, tuning=None):
-        low, high, onset, frame, minimum = PROFILES[name]
-        if tuning:
-            low = min(low, min(tuning))
-        def hz(n): return 440 * 2 ** ((n - 69) / 12)
-        def infer():
-            return self.predict(path, self.model, onset_threshold=onset, frame_threshold=frame,
-                                minimum_note_length=minimum, minimum_frequency=hz(low), maximum_frequency=hz(high))[2]
-        try:
-            events = infer()
-        except Exception:
-            if self.using_cpu:
-                raise
-            from basic_pitch.inference import Model
-            self.fallback(Model)
-            events = infer()
-        return [Note(float(s), float(e), int(p), max(1, min(127, round(float(a)*127))))
-                for s, e, p, a, _ in events if e > s >= 0]
+        import tempfile
+        from .process import run_child, ChildFailure
+        # Avoid oversubscribing native BLAS/Numba thread pools on long recordings.
+        env = os.environ.copy()
+        for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                    "VECLIB_MAXIMUM_THREADS", "NUMBA_NUM_THREADS"):
+            env[key] = "1"
+        with tempfile.TemporaryDirectory(prefix="stemscribe-pitch-job-") as folder:
+            request = Path(folder) / "request.json"
+            response = Path(folder) / "response.json"
+            for seconds, retry in ((45, False), (10, True)):
+                request.write_text(json.dumps({"stem": name, "audio": str(path.resolve()),
+                                               "tuning": tuning, "window_seconds": seconds}))
+                if retry:
+                    response.unlink(missing_ok=True)
+                    # Bypass native LLVM/Numba JIT on machines where it fails.
+                    env["NUMBA_DISABLE_JIT"] = "1"
+                    self.log(f"{name}: retrying with 10-second ONNX windows and Numba JIT disabled.")
+                try:
+                    run_child("stemscribe.pitch_worker", [request, response], self.log,
+                              label=f"Basic Pitch {name}", env=env)
+                except ChildFailure as exc:
+                    self.log(str(exc))
+                    if retry:
+                        raise RuntimeError(f"Basic Pitch could not transcribe {name} after a CPU retry. "
+                                           f"See the app log for the native error. {exc}") from exc
+                    continue
+                return [Note(**event) for event in json.loads(response.read_text())]
+        raise RuntimeError("Pitch inference failed.")
 
 def drum_mapping(path):
     mapping = GM_DRUMS.copy()

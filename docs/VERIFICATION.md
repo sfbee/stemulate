@@ -29,3 +29,9 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python tests/gui_smoke.py
 ```
 
 Next, run a real supplied stem and a supplied mix on your Mac and inspect the manifest, individual MIDI and arrangement in Live. Compare transcription against the original stem by ear. If auto device fails, choose CPU for separation and pitch. Install-time resolution and silent inference cannot measure musical fidelity.
+
+## v0.1.1 stability hotfix
+
+Reported Mac log stopped at Basic Pitch prediction on bass without a Python traceback. Root signal not confirmed. Desktop jobs and pitched stems are now isolated subprocesses with faulthandler and streamed logs. Both pitch runtime choices select ONNX CPU, with constrained threads, 45-second core windows and 2 seconds of context, and a shorter 10-second retry with Numba JIT disabled. This can alter estimated durations around boundaries. The pinned Basic Pitch 0.4.0 ONNX adapter is initialized directly to avoid its generic model constructor probing CoreML.
+
+19 tests pass, including simulated signal termination, retry behavior, window ownership and actual job subprocess handling of silence. Real Basic Pitch ONNX child inference returned no events on silence. The fix is not tested on Apple Silicon or on the user's source recording.

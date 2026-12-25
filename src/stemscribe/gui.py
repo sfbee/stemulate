@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 from .domain import Config, GUITAR, BASS
-from .pipeline import transcribe
+from .job_worker import run_job
 
 def main(*, on_ready=None):
     try:
@@ -25,9 +25,13 @@ def main(*, on_ready=None):
             self.cfg = cfg
         def run(self):
             try:
-                self.succeeded.emit(str(transcribe(self.cfg, self.progress.emit)))
+                self.succeeded.emit(str(run_job(self.cfg, self.log)))
             except Exception as exc:
+                print(str(exc), file=sys.stderr, flush=True)
                 self.failed.emit(str(exc))
+        def log(self, message):
+            print(message, flush=True)
+            self.progress.emit(message)
     class Window(QMainWindow):
         def __init__(self):
             super().__init__()
@@ -59,7 +63,7 @@ def main(*, on_ready=None):
             self.bpm.setRange(20, 300); self.bpm.setValue(120); self.bpm.setSuffix(" BPM")
             self.sep = QComboBox(); self.sep.addItems(["htdemucs_6s", "htdemucs"])
             self.device = QComboBox(); self.device.addItems(["auto", "cpu", "mps"])
-            self.runtime = QComboBox(); self.runtime.addItems(["auto", "cpu"])
+            self.runtime = QComboBox(); self.runtime.addItems(["cpu", "auto"])
             self.guitar = QLineEdit(",".join(map(str,GUITAR)))
             self.bass = QLineEdit(",".join(map(str,BASS)))
             self.fret = QSpinBox(); self.fret.setRange(1,36); self.fret.setValue(24)
@@ -92,7 +96,7 @@ def main(*, on_ready=None):
             self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
             self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             layout.addWidget(self.table, 1)
-            self.console = QPlainTextEdit(); self.console.setReadOnly(True); self.console.setMaximumHeight(120)
+            self.console = QPlainTextEdit(); self.console.setReadOnly(True); self.console.setMaximumBlockCount(1200); self.console.setMaximumHeight(120)
             layout.addWidget(self.console)
             warning = QLabel("Estimates only: mixed and layered instruments are not always separable. Drum inference and six-stem separation are experimental.")
             warning.setWordWrap(True); layout.addWidget(warning)
