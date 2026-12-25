@@ -1,0 +1,31 @@
+# Verification report — v0.1.0
+
+## Executed in the Linux build workspace
+
+- Python 3.12.16: 15 core unit/integration tests passed, including real FFmpeg silent WAV conversion, individual/combined MIDI structure, channels and timing, tab assignment and held strings, duplicate stem detection, custom drum map and external adapter validation, silent projects, atomic failure, Groovee copy.
+- Python 3.10.22 with NumPy 1.26.4: core tests also executed.
+- Qt for Python / PySide6-Essentials 6.8.3: offscreen GUI test actually selected a local silent drum stem, clicked Transcribe, waited for the background worker, verified the result table and MIDI output; exited successfully.
+- Basic Pitch 0.4.0 with ONNX Runtime 1.23.2: installed in a separate Python 3.10 environment. Real bundled ONNX model loaded and predicted no notes on a one-second silent WAV.
+- Basic Pitch's resampy dependency requires pkg_resources; newer setuptools removed it. Reproduction failed before pinning setuptools below 81, succeeded after adding the constraint.
+- uv resolved the full desktop/model/mcp/test package set for Python 3.10, aarch64-apple-darwin. See requirements-macos-arm64.txt. This is a resolver snapshot, not a native Mac installation test.
+- Upstream API references checked: https://github.com/spotify/basic-pitch (predict, Model, supported runtimes); https://github.com/facebookresearch/demucs (named models, CLI, device, stem names and six-stem limits).
+
+## Not executed
+
+- Full Demucs separation with model weights; no Torch/Demucs installation or model run in this workspace.
+- Actual macOS native installation, MPS fallback on Apple hardware, CoreML execution.
+- Pitched song transcription accuracy, drum accuracy, multiple overlapping guitars, or tab accuracy against ground truth.
+- Ableton Live or Groovee application integration beyond filesystem copy and generic bridge implementation.
+- GitHub Actions on hosted runners.
+- Commercial recordings or generated musical test passages: none supplied or bundled.
+
+## Repeat locally
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+QT_QPA_PLATFORM=offscreen .venv/bin/python tests/gui_smoke.py
+.venv/bin/stemscribe-cli doctor
+.venv/bin/python -m pip check
+```
+
+Next, run a real supplied stem and a supplied mix on your Mac and inspect the manifest, individual MIDI and arrangement in Live. Compare transcription against the original stem by ear. If auto device fails, choose CPU for separation and pitch. Install-time resolution and silent inference cannot measure musical fidelity.

@@ -1,0 +1,58 @@
+from dataclasses import dataclass
+from math import isfinite
+from pathlib import Path
+
+AUDIO_EXTS = {".wav", ".mp3", ".flac", ".aiff", ".aif", ".m4a", ".ogg", ".aac"}
+STEMS = ("drums", "bass", "guitar", "piano", "vocals", "other")
+PROGRAMS = {"bass": 33, "guitar": 27, "piano": 0, "vocals": 53, "other": 0}
+GUITAR = (40, 45, 50, 55, 59, 64)
+BASS = (28, 33, 38, 43)
+
+@dataclass(frozen=True)
+class Note:
+    start: float
+    end: float
+    pitch: int
+    velocity: int
+
+    def __post_init__(self):
+        if not (isfinite(self.start) and isfinite(self.end) and 0 <= self.start < self.end):
+            raise ValueError("Invalid note times")
+        if not (isinstance(self.pitch, int) and 0 <= self.pitch <= 127 and isinstance(self.velocity, int) and 1 <= self.velocity <= 127):
+            raise ValueError("Invalid MIDI pitch or velocity")
+
+@dataclass
+class Config:
+    source: Path
+    output: Path
+    bpm: float = 120
+    device: str = "auto"
+    separator: str = "htdemucs_6s"
+    pitch_runtime: str = "auto"
+    guitar: tuple[int, ...] = GUITAR
+    bass: tuple[int, ...] = BASS
+    max_fret: int = 24
+    drum_map: Path | None = None
+    drum_adapter: Path | None = None
+    groovee_dir: Path | None = None
+
+    def validate(self):
+        if not self.source.exists():
+            raise ValueError("Choose an existing local audio file or stem folder.")
+        if self.source.is_file() and self.source.suffix.lower() not in AUDIO_EXTS:
+            raise ValueError("Unsupported audio extension.")
+        if not (self.source.is_file() or self.source.is_dir()):
+            raise ValueError("Input must be a regular file or directory.")
+        if not 20 <= self.bpm <= 300:
+            raise ValueError("BPM must be between 20 and 300.")
+        if self.device not in ("auto", "cpu", "mps") or self.pitch_runtime not in ("auto", "cpu"):
+            raise ValueError("Unknown device or pitch runtime.")
+        if self.separator not in ("htdemucs", "htdemucs_6s"):
+            raise ValueError("Unknown separation model.")
+        if not 1 <= self.max_fret <= 36:
+            raise ValueError("Maximum fret must be 1–36.")
+        for tuning in (self.guitar, self.bass):
+            if not 1 <= len(tuning) <= 12 or any(not isinstance(x, int) or not 0 <= x <= 127 for x in tuning):
+                raise ValueError("Tunings must contain 1–12 MIDI pitches from low to high.")
+        if self.groovee_dir is not None and not self.groovee_dir.is_dir():
+            raise ValueError("Groovee export folder must already exist.")

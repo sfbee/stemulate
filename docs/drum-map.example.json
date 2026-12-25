@@ -1,0 +1,6 @@
+{
+  "kick": 36, "snare": 38, "rim": 40,
+  "closed_hat": 42, "pedal_hat": 44, "open_hat": 46,
+  "low_tom": 45, "mid_tom": 47, "high_tom": 50,
+  "crash": 49, "ride": 51, "ride_bell": 53
+}

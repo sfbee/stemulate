@@ -1,0 +1,54 @@
+# Architecture
+
+## Boundaries
+
+```mermaid
+flowchart TD
+  UI[PySide6 desktop] --> Job[Config + pipeline]
+  CLI[CLI] --> Job
+  Job --> Input{Local file or folder}
+  Input -->|Mix| FF[FFmpeg normalize]
+  FF --> Sep[Demucs adapter]
+  Input -->|Supplied stems| Stem[Stem discovery]
+  Sep --> Stem
+  Stem --> Norm[PCM WAV normalization]
+  Norm --> Quiet{Silent?}
+  Quiet -->|Yes| Empty[Empty notes]
+  Quiet -->|Pitch stem| Pitch[Basic Pitch profile / ONNX fallback]
+  Quiet -->|Drums| Drum[Estimator or explicit external adapter]
+  Empty --> Events[Validated Note events]
+  Pitch --> Events
+  Drum --> Events
+  Events --> MIDI[SMF writer]
+  Events --> Tab[Tab solver]
+  Events --> Manifest[CSV + JSON manifest]
+  MIDI --> Output[Atomic new project folder]
+  Tab --> Output
+  Manifest --> Output
+  Output --> Groovee[Optional drum MIDI copy]
+```
+
+## Modules
+
+- domain.py: immutable Note event and validated Config; local input paths only.
+- models.py: FFmpeg via argv subprocess (never shell), Demucs on requested device, Basic Pitch with reusable Model instance and pitch range, drum onset estimator, trusted external adapter contract.
+- pipeline.py: stage isolation, named stem discovery, note clipping at recorded duration, output transaction in a temporary sibling directory, cleanup on failure.
+- midi.py: dependency-light SMF type 1 writer; tempo in microseconds/quarter; PPQ 480. Conductor track first; separate program and channel per pitched instrument, zero-based channel 9 for percussion. MIDI note-off before same-tick re-trigger.
+- tab.py: onset group tolerance 35 ms; dynamic programming over used-string bitmask. Candidate cost = movement + small fret penalty; unassignable notes incur a high penalty but never invent pitches. Reject strings already occupied by held notes. String 1 highest.
+- gui.py: desktop settings, worker thread (Qt signals), status log and results table. No UI operations from the worker thread.
+- cli.py: same shared Config and pipeline; diagnostic and integration commands.
+- integration.py: explicit stdio MCP discovery and tool call using user-defined trusted argv.
+
+## Stable output contract (schema version 1)
+
+Time fields in seconds from local recording start; MIDI note 0–127, velocity 1–127. For SMF timing, round seconds × PPQ × 1e6 / tempo. Note offsets are at least one tick long. Musical section inference and quantization are intentionally absent. Silence yields empty events rather than fabricated notes.
+
+All file paths in manifest are relative to project root, source_name is the basename only. Project directory is unique per run. A failure before publish discards staging. Groovee copy is a post-publish best-effort action; a copy error leaves the project intact and is logged.
+
+## Extensibility
+
+Add a dedicated pitch backend conforming to the PitchEngine constructor and notes(name, path, tuning) interface. Pipeline also accepts a replacement separator callable and normalize callable for dependency injection in tests. External drum backends receive one supplied stem and return the event schema in INTEGRATIONS.md. New instruments need an explicit source/stem name and profile; do not label a residual mix as a specific instrument.
+
+## Known limits and operational risks
+
+The app is batch oriented and currently blocks close during inference, with no hard cancel. Demucs subprocess logs are captured until completion; first download and long songs may take a while. FFT work is chunked but audio and spectra still occupy RAM, so very long songs may require more memory. Separation/model artifacts can result in missing or false notes. CoreML and MPS are independent runtimes; actual Mac support is not validated. The upstream model stack is old; use only official model artifacts and avoid exposing this application as an internet-facing service.
