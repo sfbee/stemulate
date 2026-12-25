@@ -1,8 +1,9 @@
-Stemulate 0.1.10 — Graphical macOS Setup
+Stemulate 0.1.11 — Graphical macOS Setup
 ======================================
-1. Quit Stemulate and let any transcription finish.
+1. Quit Stemulate and let any transcription finish for a normal update.
+   If workers are stuck, choose Force clean install / repair.
 2. Extract the ZIP and double-click Install Stemulate.app.
-3. Choose Quick offline update (available when the installer detects 0.1.9)
+3. Choose Quick offline update (available when the installer detects 0.1.10)
    or Full install / repair. Click Install or Update.
    If the installation or cached transcription state is damaged, select
    Force clean install / repair. Confirm and allow fresh downloads.
@@ -22,9 +23,10 @@ Force clean install creates a separate managed Python, virtual environment,
 download cache, fresh model checkpoints and a new stem-cache namespace.
 Old caches, source recordings, saved outputs, preferences, logs and prior
 releases remain on disk. A damaged verified Stemulate launcher is archived
-after successful validation. No active transcription is killed; stop/quit
-Stemulate and any leftover jobs before using force repair. Lock files are
-still honored so two installers cannot run at the same time. Force repair
+after successful validation. Force repair stops recognized same-account
+Stemulate GUI/worker processes, including paused and orphaned workers, and
+their dedicated job descendants. Unfinished work may be lost. It does not
+stop arbitrary Python processes or bypass an installation lock. Force repair
 requires Internet and additional disk space. It cannot fix corrupt source WAVs.
 Use Open logs to inspect the per-session folder under ~/Library/Logs/Stemulate.
 Keep the window open while installing; closing is disabled during the
@@ -35,7 +37,7 @@ prevents opening it, review the warning and, if you trust the downloaded
 source, approve the individual app in Privacy & Security. Do not disable
 Gatekeeper system-wide. The included Terminal fallback.command can launch
 the GUI directly or use the Terminal install/upgrade/force repair paths.
-Select f for force repair from the Terminal fallback.
+Select f for force repair from the Terminal fallback and confirm shutdown.
 
 The installer was built and checked on Linux; native AppKit behavior,
 Gatekeeper approval and actual installation on macOS were not tested.

@@ -126,3 +126,15 @@ syntax and GUI mode-selection/stage parser tests passed. The installer ZIP,
 bundled recovery helper and both wheel hashes were verified.
 Native macOS installer execution, dependency downloads and actual AI
 inference remain untested on Apple Silicon.
+
+## v0.1.11 — force stop stuck workers
+
+40 unittest tests passed. The new process-recovery integration test uses an
+isolated fake installed path with spaces, a GUI, a paused job worker that
+ignores TERM, its pitch and non-Python children, and two unrelated Python
+processes. It verifies exact selection, TERM/CONT, bounded KILL escalation,
+termination of the worker tree, and survival of unrelated processes.
+Shell syntax, setup mode/dispatch, force environment and ZIP integrity tests
+passed. Packaged process selector and shutdown helper match source and are
+invoked twice by the force engine. No native macOS execution was performed;
+the real process-control test ran on Linux.

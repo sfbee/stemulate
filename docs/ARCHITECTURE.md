@@ -119,3 +119,13 @@ deleting user project directories. The active-release pointer changes only
 after package/model checks and staging; an existing valid installation stays
 available if validation fails. The normal cache reader also quarantines
 invalid hashed cache entries, allowing fresh separation to repopulate the key.
+
+## Force shutdown (v0.1.11)
+
+Force mode runs a standalone bash/awk process recovery helper, after payload
+validation and installation-lock acquisition and again before launcher swap.
+It enumerates same-account managed-release module entry points, follows
+worker descendants and dedicated worker groups, individually revalidates
+PID/start time/command before signaling, and uses bounded TERM/CONT then
+KILL escalation. Unrecognized processes are not terminated. No project
+directories are scanned or deleted.

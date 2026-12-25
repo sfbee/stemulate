@@ -6,8 +6,8 @@ import plistlib
 import shutil
 import zipfile
 
-VERSION="0.1.10"
-PRIOR="0.1.9"
+VERSION="0.1.11"
+PRIOR="0.1.10"
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parent.parent
 
@@ -32,12 +32,13 @@ def main():
     plist={"CFBundleExecutable":"StemulateSetup","CFBundleIdentifier":"org.stemulate.setup",
            "CFBundleName":"Stemulate Setup","CFBundleDisplayName":"Stemulate Setup",
            "CFBundlePackageType":"APPL","CFBundleShortVersionString":VERSION,
-           "CFBundleVersion":"11","CFBundleIconFile":"setup.icns","LSMinimumSystemVersion":"12.0",
+           "CFBundleVersion":"12","CFBundleIconFile":"setup.icns","LSMinimumSystemVersion":"12.0",
            "NSHighResolutionCapable":True}
     (contents/"Info.plist").write_bytes(plistlib.dumps(plist))
     for src,dst in (("launcher",mac/"StemulateSetup"),("setup.js",res/"setup.js"),
                     ("run-setup.sh",res/"run-setup.sh"),("homebrew-bootstrap.command",res/"homebrew-bootstrap.command"),
-                    ("setup.icns",res/"setup.icns"),("recovery.sh",res/"recovery.sh")):
+                    ("setup.icns",res/"setup.icns"),("recovery.sh",res/"recovery.sh"),
+                    ("stop-workers.sh",res/"stop-workers.sh"),("process-targets.awk",res/"process-targets.awk")):
         shutil.copy2(HERE/src,dst)
     (mac/"StemulateSetup").chmod(0o755)
     for name in ("run-setup.sh","homebrew-bootstrap.command"):
@@ -58,13 +59,15 @@ def main():
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 RES="$HERE/Install Stemulate.app/Contents/Resources"
-printf 'Choose [g] graphical setup, [i] full Terminal install/repair, [u] quick Terminal update from 0.1.9, [f] force clean repair: '
+printf 'Choose [g] graphical setup, [i] full Terminal install/repair, [u] quick Terminal update from 0.1.10, [f] force clean repair: '
 read -r choice
 case "$choice" in
  g|G) exec "$HERE/Install Stemulate.app/Contents/MacOS/StemulateSetup";;
  i|I) exec /bin/bash "$RES/install-engine.sh";;
  u|U) exec /bin/bash "$RES/update-engine.sh";;
- f|F) exec /bin/bash "$RES/install-engine.sh" --force;;
+ f|F) printf 'Force repair stops existing Stemulate jobs and discards unfinished work. Continue? [y/N] '
+      read -r answer
+      case "$answer" in y|Y) exec /bin/bash "$RES/install-engine.sh" --force;; *) echo "No changes made.";; esac;;
  *) echo "No changes made.";;
 esac
 """)

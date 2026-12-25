@@ -39,7 +39,7 @@ fi
 APPS="$HOME/Applications"
 APP="$APPS/Stemulate.app"
 BUNDLE_ID="org.stemulate.local"
-VERSION="0.1.10"
+VERSION="0.1.11"
 RELEASE=""
 APP_STAGE=""
 LOCK=""
@@ -123,8 +123,13 @@ if [[ -e "$APP" || -L "$APP" ]]; then
   fi
 fi
 
-if /usr/bin/pgrep -f 'python[^ ]* ([^ ]+ )*-m (stemulate|stemscribe)\.(gui|job_worker|pitch_worker)' >/dev/null 2>&1; then
-  echo "Quit StemScribe and Stemulate and let any transcription finish before running this installer."
+if [[ "$MODE" == force ]]; then
+  echo "Force repair: checking for stuck or paused Stemulate processes..."
+  /bin/bash "$HERE/stop-workers.sh"
+fi
+# Do not silently stop development/CLI installations outside the managed paths.
+if /usr/bin/pgrep -u "$(id -u)" -f 'python[^ ]* ([^ ]+ )*-m (stemulate|stemscribe)\.(gui|job_worker|pitch_worker)' >/dev/null 2>&1; then
+  echo "A Stemulate process is still running. Force repair stops recognized installed workers only; quit any other Stemulate instance before continuing."
   exit 1
 fi
 
@@ -186,11 +191,11 @@ ENV="$RELEASE/venv"
 "$PYTHON" -m venv "$ENV"
 (
   cd "$SRC"
-  "$ENV/bin/python" -m pip install --disable-pip-version-check --constraint requirements-macos-arm64.txt './stemulate-0.1.10-py3-none-any.whl[desktop,models,mcp]'
+  "$ENV/bin/python" -m pip install --disable-pip-version-check --constraint requirements-macos-arm64.txt './stemulate-0.1.11-py3-none-any.whl[desktop,models,mcp]'
 )
 "$ENV/bin/python" -m pip check
 "$ENV/bin/python" -m stemulate.cli doctor
-"$ENV/bin/python" -c 'from importlib.metadata import version; assert version("stemulate")=="0.1.10"; import stemulate.gui,stemulate.job_worker,stemulate.cache; print("Stemulate package verified:",version("stemulate"))'
+"$ENV/bin/python" -c 'from importlib.metadata import version; assert version("stemulate")=="0.1.11"; import stemulate.gui,stemulate.job_worker,stemulate.cache; print("Stemulate package verified:",version("stemulate"))'
 
 echo "[5/6] Downloading official model checkpoints and checking imports"
 "$ENV/bin/python" - <<'PY'
@@ -228,8 +233,8 @@ cat > "$STAGED/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>Stemulate</string>
   <key>CFBundleDisplayName</key><string>Stemulate</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.10</string>
-  <key>CFBundleVersion</key><string>11</string>
+  <key>CFBundleShortVersionString</key><string>0.1.11</string>
+  <key>CFBundleVersion</key><string>12</string>
   <key>CFBundleIconFile</key><string>Stemulate.icns</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
@@ -267,6 +272,13 @@ chmod 755 "$STAGED/Contents/MacOS/Stemulate"
 /usr/bin/codesign --force --sign - "$STAGED"
 /usr/bin/codesign --verify "$STAGED"
 
+if [[ "$MODE" == force ]]; then
+  /bin/bash "$HERE/stop-workers.sh"
+fi
+if /usr/bin/pgrep -u "$(id -u)" -f 'python[^ ]* ([^ ]+ )*-m (stemulate|stemscribe)\.(gui|job_worker|pitch_worker)' >/dev/null 2>&1; then
+  echo "A Stemulate process started during installation. Quit it or choose Force clean install."
+  exit 1
+fi
 # Keep prior releases until the user explicitly removes them. The current-release
 # file is atomically replaced only after dependency/model validation succeeds.
 POINTER="$(/usr/bin/mktemp "$ROOT/.current-release.XXXXXXXX")"

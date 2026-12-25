@@ -31,7 +31,7 @@ function run(argv) {
     var app = $.NSApplication.sharedApplication;
     app.setActivationPolicy($.NSApplicationActivationPolicyRegular);
     var manager = $.NSFileManager.defaultManager;
-    var eligible = prior === "0.1.9";
+    var eligible = prior === "0.1.10";
     var phase = "idle", mode = eligible ? "update" : "full", step = 0;
     var task = null, timer = null, lastLog = "";
     var controller, window, status, detail, progress, spinner, select, install, closeButton, logs, logView;
@@ -111,7 +111,7 @@ function run(argv) {
         if (phase==="idle" || phase==="failed") {
             statusText(mode==="force"?"Ready for force repair":"Ready to "+(mode==="update"?"update":"install"),
                 mode==="update"?"Reuses your installed Python, dependencies and model weights. No downloads.":
-                mode==="force"?"Fresh Python, packages and models; ignores old stem caches. Projects preserved. Internet required.":
+                mode==="force"?"Stops stuck jobs and installs fresh Python, packages, models and cache. Completed projects preserved.":
                 "Installs or repairs the app and missing dependencies; allows several GB of downloads.");
             install.title=$(mode==="force"?"Force repair":mode==="update"?"Update Stemulate":"Install Stemulate");
         }
@@ -168,7 +168,7 @@ function run(argv) {
         if(mode==="force"){
             var confirm=$.NSAlert.alloc.init;
             confirm.messageText=$("Force clean installation?");
-            confirm.informativeText=$("A new isolated Python environment and fresh model downloads will be created. Old separated-stem caches will not be reused. Your original recordings, completed projects, settings and previous installation remain on disk. Quit Stemulate and allow several GB of free space.");
+            confirm.informativeText=$("A new isolated Python environment and fresh model downloads will be created. Old separated-stem caches will not be reused. Recognized running or paused Stemulate processes will be stopped; unfinished transcription work may be lost. Original recordings, completed projects, settings and previous installations remain on disk. Allow several GB of free space.");
             confirm.addButtonWithTitle("Force install"); confirm.addButtonWithTitle("Cancel");
             if(Number(confirm.runModal)!==Number($.NSAlertFirstButtonReturn))return;
         }
@@ -225,14 +225,14 @@ function run(argv) {
     app.delegate=controller;
     window=$.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0,0,720,570),
         $.NSTitledWindowMask|$.NSClosableWindowMask|$.NSMiniaturizableWindowMask,$.NSBackingStoreBuffered,false);
-    window.title=$("Stemulate Setup 0.1.10");
+    window.title=$("Stemulate Setup 0.1.11");
     window.releasedWhenClosed=false;window.delegate=controller;
     window.center;
     text(26,514,668,34,"Install Stemulate",28,true);
     text(28,472,664,38,"Local audio transcription · Apple Silicon Mac\nInstall for this account without changing your existing music projects.",13,false,$.NSColor.secondaryLabelColor);
     text(28,439,116,22,"Setup mode",13,true);
     select=$.NSPopUpButton.alloc.initWithFramePullsDown($.NSMakeRect(145,433,548,30),false);
-    if(eligible)select.addItemWithTitle("Quick offline update from 0.1.9");
+    if(eligible)select.addItemWithTitle("Quick offline update from 0.1.10");
     select.addItemWithTitle("Full install / repair (dependencies and AI models)");
     select.addItemWithTitle("Force clean install / repair (fresh environment and stem cache)");
     select.target=controller;select.action="modeChanged:";window.contentView.addSubview(select);
