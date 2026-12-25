@@ -1,8 +1,10 @@
 # Stemulate
 
-**v0.1.3 • MIT • local song-to-MIDI and tablature workstation**
+**v0.1.8 • MIT • local song-to-MIDI and tablature workstation**
 
 Stemulate transcribes audio data into midi files and individual instrument stems.
+
+[Illustrated walkthrough](docs/WALKTHROUGH.md) · [Release 0.001 downloads](https://github.com/sfbee/stemulate/releases/tag/0.001)
 
 ## Install on an Apple Silicon Mac
 
