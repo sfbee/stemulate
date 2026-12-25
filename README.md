@@ -2,7 +2,7 @@
 
 **v0.1.3 • MIT • local song-to-MIDI and tablature workstation**
 
-Stemulate transcribes audio recordings and stems you supply from your own local files. It does not search for songs, download recordings, synthesize accompaniment, or fill missing parts. It separates a mix into estimated stems, transcribes detected notes, and exports individual Standard MIDI Files, a multi-track arrangement and estimated guitar/bass tablature. Everything is processed locally; the first Demucs run may download its pretrained **model weights**, not music.
+Stemulate transcribes audio data into midi files and individual instrument stems.
 
 ## Install on an Apple Silicon Mac
 
