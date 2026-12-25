@@ -53,3 +53,14 @@ Core tests and GUI smoke are required. Real model load and silence inference che
 ## Definition of done for v0.1.0
 
 Source in local Git; MIT license; documented constraints; named input routing; real MIDI/tab file outputs; no silent music invention; dependency-light tests pass; GUI smoke passes; model adapters tested to the extent explicitly recorded. No GitHub publication or production-quality claims.
+
+## v0.1.4 story: batch folder and Finder navigation
+
+- S9: As a musician, select a local folder of WAVs and process each as a
+  separate project with shared settings, a queue, and failure isolation.
+  Acceptance: sorted case-insensitive WAV discovery, no nested recursion,
+  failed jobs do not block later files, stop between files preserves outputs.
+- S10: As a returning user, click a Saved path to open its exact directory
+  in the system file manager; migrate only the legacy default save directory.
+  Acceptance: paths with spaces and ampersands are valid clickable links,
+  custom destination remains unchanged, existing projects are not moved.

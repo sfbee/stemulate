@@ -2,7 +2,8 @@
 import sys
 import time
 from pathlib import Path
-from .compat import default_output, migrate_settings
+from .compat import default_output, migrate_settings, migrate_output_default
+from .batch import discover_wavs, run_batch
 from .domain import Config, GUITAR, BASS, STEMS
 from .progress import decode, quiet_info
 from .job_worker import run_job
@@ -13,23 +14,33 @@ def main(*, on_ready=None):
         from PySide6.QtGui import QDesktopServices
         from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
             QFormLayout, QLabel, QLineEdit, QPushButton, QFileDialog, QComboBox, QDoubleSpinBox,
-            QSpinBox, QPlainTextEdit, QGroupBox, QMessageBox, QProgressBar, QTableWidget,
+            QSpinBox, QTextBrowser, QGroupBox, QMessageBox, QProgressBar, QTableWidget,
             QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox)
     except ImportError:
         print("Install the desktop extra: pip install '.[desktop]'", file=sys.stderr)
         return 1
     import json
+    from html import escape
     class Worker(QThread):
         progress = Signal(str)
         measured = Signal(int, str, object)
         succeeded = Signal(str)
         failed = Signal(str)
-        def __init__(self, cfg):
+        batch_item = Signal(int, str, object)
+        batch_finished = Signal(object)
+        def __init__(self, cfg, files=None):
             super().__init__()
             self.cfg = cfg
+            self.files = files
         def run(self):
             try:
-                self.succeeded.emit(str(run_job(self.cfg, self.log)))
+                if self.files is None:
+                    self.succeeded.emit(str(run_job(self.cfg, self.log)))
+                else:
+                    self.batch_finished.emit(run_batch(
+                        self.cfg, self.files, self.log, runner=run_job,
+                        progress=self.measured.emit, item_changed=self.batch_item.emit,
+                        stop_requested=self.isInterruptionRequested))
             except Exception as exc:
                 print(str(exc), file=sys.stderr, flush=True)
                 self.failed.emit(str(exc))
@@ -47,9 +58,12 @@ def main(*, on_ready=None):
             self.resize(1010, 860)
             self.worker = None
             self.project = None
+            self.batch_projects = {}
+            self.batch_output = None
             self.mps_failed = False
             self.preferences = QSettings("Stemulate", "Stemulate")
             migrate_settings(self.preferences, QSettings("StemScribe", "StemScribe"))
+            migrate_output_default(self.preferences)
             self.started = 0.0
             self.eta_at = 0.0
             self.eta = None
@@ -70,9 +84,12 @@ def main(*, on_ready=None):
             row = QHBoxLayout()
             row.addWidget(self.source)
             row.addWidget(self.button("Audio file…", self.file_source))
-            row.addWidget(self.button("Stem folder…", lambda: self.folder(self.source)))
+            row.addWidget(self.button("Stem folder…", self.stem_folder))
+            row.addWidget(self.button("WAV batch folder…", self.batch_folder))
             row.addWidget(self.button("Previous project…", self.previous_project))
             form.addRow("Local input", row)
+            self.batch = QCheckBox("Batch mode — each WAV is a separate song (not stems)")
+            form.addRow("Folder interpretation", self.batch)
             self.output = QLineEdit(str(default_output()))
             form.addRow("Save projects", self.field(self.output, lambda: self.folder(self.output)))
             layout.addWidget(panel)
@@ -116,18 +133,35 @@ def main(*, on_ready=None):
             self.start = self.button("Transcribe", self.launch)
             self.open = self.button("Open output", self.open_output); self.open.setEnabled(False)
             self.reuse = self.button("Reuse these stems", self.reuse_project); self.reuse.setEnabled(False)
-            controls.addWidget(self.start); controls.addWidget(self.open); controls.addWidget(self.reuse)
+            self.stop = self.button("Stop after current file", self.stop_batch)
+            self.stop.setEnabled(False); self.stop.hide()
+            self.open_batch = self.button("Open batch output", self.open_batch_output)
+            self.open_batch.setEnabled(False); self.open_batch.hide()
+            controls.addWidget(self.start); controls.addWidget(self.stop)
+            controls.addWidget(self.open); controls.addWidget(self.open_batch); controls.addWidget(self.reuse)
             self.progress = QProgressBar(); self.progress.setRange(0,100); self.progress.setValue(0); self.progress.setTextVisible(True)
             controls.addWidget(self.progress, 1)
             layout.addLayout(controls)
             self.status = QLabel("Ready · first mixed-song run may download model weights.")
             self.status.setWordWrap(True); layout.addWidget(self.status)
+            self.queue = QTableWidget(0, 3)
+            self.queue.setHorizontalHeaderLabels(["WAV file", "Status", "Project / error"])
+            self.queue.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            self.queue.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+            self.queue.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            self.queue.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            self.queue.itemSelectionChanged.connect(self.select_batch_project)
+            self.queue.hide()
+            layout.addWidget(self.queue, 1)
             self.table = QTableWidget(0, 4)
             self.table.setHorizontalHeaderLabels(["Stem", "Notes", "Transcription engine", "Unplaced tab notes"])
             self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
             self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             layout.addWidget(self.table, 1)
-            self.console = QPlainTextEdit(); self.console.setReadOnly(True); self.console.setMaximumBlockCount(1200); self.console.setMaximumHeight(120)
+            self.console = QTextBrowser(); self.console.setReadOnly(True)
+            self.console.document().setMaximumBlockCount(1200); self.console.setMaximumHeight(120)
+            self.console.setOpenLinks(False); self.console.setOpenExternalLinks(False)
+            self.console.anchorClicked.connect(self.open_saved_path)
             layout.addWidget(self.console)
             warning = QLabel("Estimates only: mixed and layered instruments are not always separable. Drum inference and six-stem separation are experimental.")
             warning.setWordWrap(True); layout.addWidget(warning)
@@ -143,6 +177,7 @@ def main(*, on_ready=None):
             self.bpm.setValue(self.preferences.value("bpm", 120.0, type=float))
             self.fret.setValue(self.preferences.value("max_fret", 24, type=int))
             self.cache.setChecked(self.preferences.value("reuse_cache", True, type=bool))
+            self.batch.setChecked(self.preferences.value("batch_mode", False, type=bool))
             for name, checkbox in self.instruments.items():
                 checkbox.setChecked(self.preferences.value(f"instruments/{name}", True, type=bool))
         def save_preferences(self):
@@ -154,6 +189,7 @@ def main(*, on_ready=None):
             self.preferences.setValue("bpm", self.bpm.value())
             self.preferences.setValue("max_fret", self.fret.value())
             self.preferences.setValue("reuse_cache", self.cache.isChecked())
+            self.preferences.setValue("batch_mode", self.batch.isChecked())
             for name, checkbox in self.instruments.items():
                 self.preferences.setValue(f"instruments/{name}", checkbox.isChecked())
             self.preferences.sync()
@@ -165,15 +201,32 @@ def main(*, on_ready=None):
                     QMessageBox.warning(self, "Choose a project", "Select a project containing manifest.json and a stems folder.")
                 else:
                     self.source.setText(str(folder))
+                    self.batch.setChecked(False)
         def reuse_project(self):
             if self.project:
                 self.source.setText(str(self.project))
+                self.batch.setChecked(False)
                 self.status.setText("Previous project selected. Choose instruments and transcribe without separation.")
+        def append_log(self, message):
+            # Never interpret model diagnostics or filenames as markup.
+            if message.startswith("Saved "):
+                path = Path(message[len("Saved "):])
+                url = QUrl.fromLocalFile(str(path.absolute())).toString(QUrl.ComponentFormattingOption.FullyEncoded)
+                self.console.append('Saved <a href="' + escape(url, quote=True) + '">' + escape(str(path)) + "</a>")
+            else:
+                self.console.append('<span style="white-space: pre-wrap">' + escape(message).replace("\n", "<br>") + "</span>")
+        def open_saved_path(self, url):
+            if url.isLocalFile():
+                path = Path(url.toLocalFile())
+                if path.is_dir():
+                    QDesktopServices.openUrl(url)
+                else:
+                    QMessageBox.warning(self, "Folder unavailable", f"The saved folder no longer exists: {path}")
         def on_log(self, message):
             if message.startswith("MPS separation failed"):
                 self.mps_failed = True
             if not quiet_info(message):
-                self.console.appendPlainText(message)
+                self.append_log(message)
         def on_progress(self, pct, stage, eta):
             if not self.started:
                 return
@@ -186,7 +239,9 @@ def main(*, on_ready=None):
             if not self.started:
                 return
             elapsed = int(time.monotonic()-self.started)
-            estimate = "estimating…"
+            estimate = "file-weighted progress" if self.batch_output is not None else "estimating…"
+            if self.worker is not None and self.worker.isInterruptionRequested():
+                estimate = "stopping after current file"
             if self.eta is not None:
                 remaining = max(0, int(self.eta - (time.monotonic()-self.eta_at)))
                 estimate = f"about {remaining//60}m {remaining%60:02d}s remaining" if remaining else "finishing / recalculating…"
@@ -198,9 +253,21 @@ def main(*, on_ready=None):
         def folder(self, edit):
             p = QFileDialog.getExistingDirectory(self, "Choose folder", edit.text() or str(Path.home()))
             if p: edit.setText(p)
+        def stem_folder(self):
+            self.choose_source_folder(False)
+        def batch_folder(self):
+            self.choose_source_folder(True)
+        def choose_source_folder(self, batch):
+            path = QFileDialog.getExistingDirectory(self, "Choose WAV batch folder" if batch else "Choose separated stems",
+                                                    self.source.text() or str(Path.home()))
+            if path:
+                self.source.setText(path)
+                self.batch.setChecked(batch)
         def file_source(self):
             p, _ = QFileDialog.getOpenFileName(self, "Choose local audio", "", "Audio (*.wav *.mp3 *.flac *.aiff *.aif *.m4a *.ogg *.aac)")
-            if p: self.source.setText(p)
+            if p:
+                self.source.setText(p)
+                self.batch.setChecked(False)
         def json_file(self, edit):
             p, _ = QFileDialog.getOpenFileName(self, "Choose JSON configuration", "", "JSON (*.json)")
             if p: edit.setText(p)
@@ -220,47 +287,98 @@ def main(*, on_ready=None):
                     instruments=tuple(name for name, box in self.instruments.items() if box.isChecked()),
                     reuse_cache=self.cache.isChecked())
                 cfg.validate()
+                files = discover_wavs(cfg.source) if self.batch.isChecked() else None
             except Exception as exc:
                 QMessageBox.warning(self, "Check settings", str(exc)); return
             self.save_preferences()
             self.project = None; self.open.setEnabled(False); self.reuse.setEnabled(False); self.table.setRowCount(0); self.console.clear()
+            self.batch_projects = {}; self.batch_output = cfg.output if files is not None else None
+            self.queue.clearSelection(); self.queue.setRowCount(0); self.queue.setVisible(files is not None)
+            self.stop.setVisible(files is not None); self.stop.setEnabled(files is not None)
+            self.open_batch.setVisible(files is not None); self.open_batch.setEnabled(False)
+            if files is not None:
+                self.queue.setRowCount(len(files))
+                for index, path in enumerate(files):
+                    for col, value in enumerate((path.name, "Queued", "")):
+                        self.queue.setItem(index, col, QTableWidgetItem(value))
             if device == "cpu" and self.device.currentText() == "auto":
-                self.console.appendPlainText("Using CPU because MPS failed earlier in this session.")
+                self.append_log("Using CPU because MPS failed earlier in this session.")
             self.start.setEnabled(False); self.settings.setEnabled(False); self.panel.setEnabled(False)
             self.progress.setRange(0,100); self.progress.setValue(0)
             self.started = time.monotonic(); self.stage = "Preparing input"; self.eta = None; self.timer.start(); self.update_status()
-            self.worker = Worker(cfg)
+            self.worker = Worker(cfg, files)
             self.worker.progress.connect(self.on_log)
             self.worker.measured.connect(self.on_progress)
             self.worker.succeeded.connect(self.done)
             self.worker.failed.connect(self.error)
+            self.worker.batch_item.connect(self.batch_item)
+            self.worker.batch_finished.connect(self.batch_done)
             self.worker.finished.connect(self.finished)
             self.worker.start()
-        def done(self, path):
-            self.project = Path(path)
+        def show_project(self, path):
+            self.project = Path(path) if path is not None else None
+            self.table.setRowCount(0)
+            self.open.setEnabled(self.project is not None)
+            self.reuse.setEnabled(self.project is not None and self.worker is None)
+            if self.project is None:
+                return
             manifest = json.loads((self.project/"manifest.json").read_text())
             for index, (name, details) in enumerate(manifest["tracks"].items()):
                 self.table.insertRow(index)
                 for col, value in enumerate((name, details["notes"], details["engine"], details.get("unplaced_tab_notes", "—"))):
                     self.table.setItem(index, col, QTableWidgetItem(str(value)))
+        def done(self, path):
+            self.show_project(path)
             self.status.setText(f"Saved: {self.project}")
             self.timer.stop(); self.started = 0.0
             self.progress.setRange(0,100); self.progress.setValue(100)
-            self.open.setEnabled(True); self.reuse.setEnabled(True)
+            self.open.setEnabled(True)
+        def stop_batch(self):
+            if self.worker is not None:
+                self.worker.requestInterruption()
+                self.stop.setEnabled(False)
+                self.append_log("Stop requested; the active file will finish before the queue stops.")
+        def batch_item(self, index, status, item):
+            self.queue.item(index, 1).setText(status)
+            if item is not None:
+                if item.project is not None:
+                    self.batch_projects[index] = item.project
+                    self.queue.item(index, 2).setText(str(item.project))
+                    self.queue.item(index, 2).setToolTip(str(item.project))
+                    if self.project is None:
+                        self.queue.selectRow(index)
+                else:
+                    self.queue.item(index, 2).setText(item.error)
+                    self.queue.item(index, 2).setToolTip(item.error)
+            if self.queue.currentRow() == index:
+                self.select_batch_project()
+        def select_batch_project(self):
+            self.show_project(self.batch_projects.get(self.queue.currentRow()))
+        def batch_done(self, result):
+            self.timer.stop(); self.started = 0.0
+            self.status.setText(("Batch stopped · " if result.skipped else "Batch finished · ") + result.summary())
+            self.progress.setValue(int(len(result.items)*100/result.total))
+            self.open_batch.setEnabled(self.batch_output.is_dir())
+            self.stop.setEnabled(False)
+        def open_batch_output(self):
+            if self.batch_output is not None:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.batch_output)))
         def error(self, message):
             self.status.setText("Transcription failed. See log.")
-            self.console.appendPlainText(message)
+            self.append_log(message)
             self.timer.stop(); self.started = 0.0
             self.progress.setRange(0,100); self.progress.setValue(0)
             QMessageBox.critical(self, "Transcription failed", message)
         def finished(self):
             self.start.setEnabled(True); self.settings.setEnabled(True); self.panel.setEnabled(True)
             self.worker.deleteLater(); self.worker = None
+            self.stop.setEnabled(False)
+            self.reuse.setEnabled(self.project is not None)
         def open_output(self):
             if self.project: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project)))
         def closeEvent(self, event):
             if self.worker is not None and self.worker.isRunning():
-                QMessageBox.information(self, "Transcription running", "Wait for the current transcription to finish before closing.")
+                QMessageBox.information(self, "Transcription running", "Wait for transcription to finish before closing. In batch mode you can stop after the current file.")
                 event.ignore()
             else:
                 self.save_preferences()

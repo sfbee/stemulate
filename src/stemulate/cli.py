@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 from .compat import default_output
+from .batch import discover_wavs, run_batch
 from .domain import Config, GUITAR, BASS, STEMS
 from .pipeline import transcribe, export_groovee
 
@@ -26,6 +27,7 @@ def main(argv=None):
     subs.add_parser("doctor")
     p = subs.add_parser("transcribe", help="Transcribe a local audio file or named stem directory")
     p.add_argument("source", type=Path)
+    p.add_argument("--batch", action="store_true", help="Process each WAV directly in this folder as a separate song")
     p.add_argument("--output", type=Path, default=default_output())
     p.add_argument("--bpm", type=float, default=120)
     p.add_argument("--device", choices=["auto", "cpu", "mps"], default="auto")
@@ -53,7 +55,13 @@ def main(argv=None):
         elif args.command == "transcribe":
             params = vars(args).copy()
             del params["command"]
-            transcribe(Config(**params))
+            batch = params.pop("batch")
+            cfg = Config(**params)
+            if batch:
+                files = discover_wavs(cfg.source)
+                result = run_batch(cfg, files)
+                return 1 if result.failed or result.skipped else 0
+            transcribe(cfg)
         elif args.command == "groovee-copy":
             print(export_groovee(args.project, args.target))
         else:

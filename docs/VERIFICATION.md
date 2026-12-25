@@ -50,3 +50,14 @@ old and new distributions coexist and the new CLI is available.
 The updater and full installer passed shell syntax checks and simulated
 macOS installer lifecycle checks, including application replacement and
 failure preservation. The full installer was not run on actual macOS hardware.
+
+## v0.1.4 batch and navigation update
+
+29 core tests passed on Python 3.10; sequential discovery, failure
+continuation, auto-device fallback, weighted progress, graceful stop,
+and one-time default migration covered. Both offscreen GUI workflow tests
+passed using isolated settings. The batch GUI smoke uses two real isolated
+silent-WAV jobs with pre-seeded separation cache and one simulated invalid
+file, verifies separate MIDI outputs, selected project details, hyperlink
+targets with spaces/ampersands, and intercepts the OS URL-open call.
+Native Finder opening and actual Apple Silicon separation remain untested.

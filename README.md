@@ -158,9 +158,32 @@ The MIT license covers this application's own code, not dependencies, model chec
 The app, distribution, Python package and CLI are now Stemulate: use
 `stemulate`, `stemulate-cli`, and `python -m stemulate.gui`. The new desktop launcher is Stemulate.app.
 Existing StemScribe projects remain compatible with Previous project… and
-Reuse these stems. The previous default output directory remains in use if
-it exists and no new Stemulate output directory exists; custom saved paths
-are migrated without being moved. The first GUI launch copies missing
+Reuse these stems. As of v0.1.4, the default output is always ~/Stemulate. A saved previous default of ~/StemScribe migrates once to ~/Stemulate; custom paths remain unchanged. The first GUI launch copies missing
 preferences from the legacy Qt settings once, without changing the old
 preferences. Existing .stemscribe-cache directories are reused if present;
 new caches use .stemulate-cache. The manifest schema and cache key are unchanged.
+
+## v0.1.4 — WAV batch processing and navigation
+
+- Click **WAV batch folder…**, choose a local folder, confirm settings, and click
+  **Transcribe**. Each directly contained .wav/.WAV file is treated as a separate
+  mixed recording, in case-insensitive alphabetical order. Nested folders and
+  non-WAV files are not included; **Stem folder…** retains its existing meaning.
+- The queue displays per-file status, errors, and unique result project paths.
+  Select a saved row to inspect its tracks, open it, or reuse its stems. The
+  **Open batch output** button opens the destination folder.
+- Jobs run sequentially, in separate worker processes, using the selected
+  settings for every song. A failure does not prevent later songs from running.
+  Auto device switches to CPU for later files if MPS fails. Progress is
+  file-weighted, not duration-weighted; no batch ETA is claimed.
+- **Stop after current file** allows the current job to finish and marks the
+  rest not processed. Already published outputs are preserved. Re-running a
+  batch creates new projects and may reuse the separation cache.
+- Each Saved path in the transcription log is clickable and opens that folder
+  using the system file manager (Finder on macOS).
+- The previous default output path migrates once to ~/Stemulate, without
+  moving existing files. The old per-output-directory stem cache remains
+  available if you explicitly select the old output folder.
+- CLI: `stemulate-cli transcribe "/path/to/wav folder" --batch --output ~/Stemulate --device cpu`.
+  The command returns nonzero if any file fails; successful projects remain.
+

@@ -35,7 +35,8 @@ flowchart TD
 - pipeline.py: stage isolation, named stem discovery, note clipping at recorded duration, output transaction in a temporary sibling directory, cleanup on failure.
 - midi.py: dependency-light SMF type 1 writer; tempo in microseconds/quarter; PPQ 480. Conductor track first; separate program and channel per pitched instrument, zero-based channel 9 for percussion. MIDI note-off before same-tick re-trigger.
 - tab.py: onset group tolerance 35 ms; dynamic programming over used-string bitmask. Candidate cost = movement + small fret penalty; unassignable notes incur a high penalty but never invent pitches. Reject strings already occupied by held notes. String 1 highest.
-- gui.py: desktop settings, worker thread (Qt signals), status log and results table. No UI operations from the worker thread.
+- batch.py: snapshots top-level WAV files and sequentially runs isolated per-file jobs, forwards weighted progress, records outcomes, and cooperatively stops between jobs.
+- gui.py: desktop settings, worker thread (Qt signals), status log with escaped local-folder links, queue and results tables. No UI operations from the worker thread.
 - cli.py: same shared Config and pipeline; diagnostic and integration commands.
 - integration.py: explicit stdio MCP discovery and tool call using user-defined trusted argv.
 
@@ -51,4 +52,4 @@ Add a dedicated pitch backend conforming to the PitchEngine constructor and note
 
 ## Known limits and operational risks
 
-The app is batch oriented and currently blocks close during inference, with no hard cancel. Demucs subprocess logs are captured until completion; first download and long songs may take a while. FFT work is chunked but audio and spectra still occupy RAM, so very long songs may require more memory. Separation/model artifacts can result in missing or false notes. CoreML and MPS are independent runtimes; actual Mac support is not validated. The upstream model stack is old; use only official model artifacts and avoid exposing this application as an internet-facing service.
+The app is batch oriented and currently blocks close during inference, with no hard cancel; batch mode supports stopping between files. Demucs subprocess logs are captured until completion; first download and long songs may take a while. FFT work is chunked but audio and spectra still occupy RAM, so very long songs may require more memory. Separation/model artifacts can result in missing or false notes. CoreML and MPS are independent runtimes; actual Mac support is not validated. The upstream model stack is old; use only official model artifacts and avoid exposing this application as an internet-facing service.

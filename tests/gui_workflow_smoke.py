@@ -11,6 +11,7 @@ with tempfile.TemporaryDirectory() as d:
     root=Path(d); source=root/"stems";source.mkdir()
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,str(root/"prefs"))
+    QSettings.setPath(QSettings.Format.NativeFormat,QSettings.Scope.UserScope,str(root/"prefs-native"))
     legacy=QSettings("StemScribe","StemScribe")
     legacy.setValue("bpm", 184)
     legacy.setValue("device","cpu")
