@@ -19,6 +19,14 @@ if [[ "$(id -u)" == 0 ]]; then
 fi
 
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
+MODE=full
+case "${1:-}" in
+  "") ;;
+  --force) MODE=force;;
+  *) echo "Usage: install-engine.sh [--force]"; exit 64;;
+esac
+[[ "$#" -le 1 ]] || exit 64
+source "$HERE/recovery.sh"
 PAYLOAD="$HERE/Stemulate-payload.zip"
 EXPECTED_SHA256="@PAYLOAD_SHA256@"
 ROOT="$HOME/Library/Application Support/Stemulate"
@@ -31,7 +39,7 @@ fi
 APPS="$HOME/Applications"
 APP="$APPS/Stemulate.app"
 BUNDLE_ID="org.stemulate.local"
-VERSION="0.1.9"
+VERSION="0.1.10"
 RELEASE=""
 APP_STAGE=""
 LOCK=""
@@ -75,7 +83,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 echo "=========================================="
-echo " Stemulate $VERSION — macOS Setup — full installer"
+echo " Stemulate $VERSION — macOS Setup — $MODE installer"
 echo "=========================================="
 echo "Installs Stemulate for your current macOS account."
 echo "Internet is required for dependencies and model weights."
@@ -105,8 +113,13 @@ if [[ -e "$APP" || -L "$APP" ]]; then
   fi
   existing_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null || true)"
   if [[ "$existing_id" != "$BUNDLE_ID" ]]; then
-    echo "A different app occupies $APP. Move it before continuing."
-    exit 1
+    if [[ "$MODE" == force && -z "$existing_id" && -f "$APP/Contents/MacOS/Stemulate" && ! -L "$APP/Contents/MacOS/Stemulate" ]] &&
+       /usr/bin/grep -Fq 'stemulate.gui' "$APP/Contents/MacOS/Stemulate"; then
+      echo "Force repair: found a damaged Stemulate launcher. It will be replaced after verification."
+    else
+      echo "A different or unrecognized app occupies $APP. Move it before continuing."
+      exit 1
+    fi
   fi
 fi
 
@@ -155,9 +168,8 @@ ffmpeg -version | /usr/bin/sed -n '1p'
 
 echo "[3/6] Installing isolated Python 3.10"
 # Use uv-managed Python rather than accidentally selecting a Rosetta interpreter.
-export UV_PYTHON_INSTALL_DIR="$ROOT/python"
-export UV_CACHE_DIR="$CACHE_DIR/uv"
-export TORCH_HOME="$CACHE_DIR/torch"
+RELEASE="$(/usr/bin/mktemp -d "$ROOT/releases/$VERSION.XXXXXXXX")"
+configure_install_environment "$ROOT" "$RELEASE" "$MODE" "$CACHE_DIR"
 export PYTORCH_ENABLE_MPS_FALLBACK=1
 export UV_LINK_MODE=copy
 uv python install 3.10
@@ -165,7 +177,6 @@ PYTHON="$(uv python find --managed-python 3.10)"
 "$PYTHON" -c 'import platform,sys; assert platform.machine()=="arm64", platform.machine(); assert sys.version_info[:2]==(3,10)'
 
 echo "[4/6] Installing Stemulate and Python dependencies"
-RELEASE="$(/usr/bin/mktemp -d "$ROOT/releases/$VERSION.XXXXXXXX")"
 /usr/bin/unzip -q "$PAYLOAD" -d "$RELEASE"
 SRC="$RELEASE/Stemulate"
 ENV="$RELEASE/venv"
@@ -175,11 +186,11 @@ ENV="$RELEASE/venv"
 "$PYTHON" -m venv "$ENV"
 (
   cd "$SRC"
-  "$ENV/bin/python" -m pip install --disable-pip-version-check --constraint requirements-macos-arm64.txt './stemulate-0.1.9-py3-none-any.whl[desktop,models,mcp]'
+  "$ENV/bin/python" -m pip install --disable-pip-version-check --constraint requirements-macos-arm64.txt './stemulate-0.1.10-py3-none-any.whl[desktop,models,mcp]'
 )
 "$ENV/bin/python" -m pip check
 "$ENV/bin/python" -m stemulate.cli doctor
-"$ENV/bin/python" -c 'from importlib.metadata import version; assert version("stemulate")=="0.1.9"; import stemulate.gui,stemulate.job_worker,stemulate.cache; print("Stemulate package verified:",version("stemulate"))'
+"$ENV/bin/python" -c 'from importlib.metadata import version; assert version("stemulate")=="0.1.10"; import stemulate.gui,stemulate.job_worker,stemulate.cache; print("Stemulate package verified:",version("stemulate"))'
 
 echo "[5/6] Downloading official model checkpoints and checking imports"
 "$ENV/bin/python" - <<'PY'
@@ -206,6 +217,7 @@ APP_STAGE="$(/usr/bin/mktemp -d "$APPS/.stemulate-setup.XXXXXXXX")"
 STAGED="$APP_STAGE/Stemulate.app"
 mkdir -p "$STAGED/Contents/MacOS" "$STAGED/Contents/Resources"
 cp "$HERE/setup.icns" "$STAGED/Contents/Resources/Stemulate.icns"
+cp "$HERE/recovery.sh" "$STAGED/Contents/Resources/recovery.sh"
 cat > "$STAGED/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -216,8 +228,8 @@ cat > "$STAGED/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>Stemulate</string>
   <key>CFBundleDisplayName</key><string>Stemulate</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.9</string>
-  <key>CFBundleVersion</key><string>10</string>
+  <key>CFBundleShortVersionString</key><string>0.1.10</string>
+  <key>CFBundleVersion</key><string>11</string>
   <key>CFBundleIconFile</key><string>Stemulate.icns</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
@@ -233,10 +245,8 @@ fi
 LOG="$HOME/Library/Logs/Stemulate/app.log"
 mkdir -p "$(dirname "$LOG")"
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
-export TORCH_HOME="$HOME/Library/Caches/Stemulate/torch"
-if [[ ! -d "$TORCH_HOME" && -d "$HOME/Library/Caches/StemScribe/torch" ]]; then
-  export TORCH_HOME="$HOME/Library/Caches/StemScribe/torch"
-fi
+RES="$(cd "$(dirname "$0")/../Resources" && pwd -P)"
+source "$RES/recovery.sh"
 export PYTORCH_ENABLE_MPS_FALLBACK="${PYTORCH_ENABLE_MPS_FALLBACK:-1}"
 export PYTHONFAULTHANDLER=1
 export PYTHONUNBUFFERED=1
@@ -244,6 +254,7 @@ if [[ -f "$ROOT/current-release" ]]; then
   IFS= read -r RELEASE < "$ROOT/current-release"
   PYTHON="$ROOT/releases/$RELEASE/venv/bin/python"
   if [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[A-Za-z0-9]+$ && -x "$PYTHON" ]]; then
+    configure_runtime_environment "$ROOT" "$ROOT/releases/$RELEASE"
     printf '\n--- %s ---\n' "$(date)" >> "$LOG"
     if "$PYTHON" -m stemulate.gui >> "$LOG" 2>&1; then exit 0; fi
   fi
@@ -267,6 +278,14 @@ APP_SWAPPED=1
 mv "$STAGED" "$APP"
 mv -f "$POINTER" "$ROOT/current-release"
 SUCCESS=1
+if [[ "$MODE" == force && -d "$APP_STAGE/previous.app" ]]; then
+  if mkdir -p "$ROOT/recovery" && mv "$APP_STAGE/previous.app" "$ROOT/recovery/Stemulate-$(basename "$RELEASE").app"; then
+    echo "Previous application launcher archived in $ROOT/recovery."
+  else
+    echo "Could not archive previous launcher; preserving the staging directory: $APP_STAGE"
+    APP_STAGE=""
+  fi
+fi
 # Retire only the verified old app launcher, not its installed files or projects.
 OLD_APP="$HOME/Applications/StemScribe.app"
 if [[ -d "$OLD_APP" && ! -L "$OLD_APP" ]]; then

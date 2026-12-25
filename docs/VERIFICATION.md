@@ -112,3 +112,17 @@ ordinary WAV; only the three ordinary WAVs entered the queue.
 Installer bundle ZIP integrity, both wheel hashes, shell syntax and JS stage
 parser passed. Native macOS installation and real model inference are not
 verified in the Linux environment; inference code is unchanged.
+
+## v0.1.10 — force clean install and cache repair
+
+39 core tests and all six offscreen Qt GUI smoke tests passed.
+Cache tests cover isolated generations, preservation of old cache files,
+corrupted cache quarantine, a fresh separation, then successful cache reuse.
+The shell recovery test simulates force environment setup, persistent
+generation through later installs, launcher environment, stale/malformed
+generation rejection, preservation of old Python and checkpoint files, and
+GUI wrapper forwarding of `--force` and nonzero engine status. All shell
+syntax and GUI mode-selection/stage parser tests passed. The installer ZIP,
+bundled recovery helper and both wheel hashes were verified.
+Native macOS installer execution, dependency downloads and actual AI
+inference remain untested on Apple Silicon.

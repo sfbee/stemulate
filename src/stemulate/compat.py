@@ -1,5 +1,8 @@
 """Compatibility for the StemScribe → Stemulate rename; never move user projects."""
 from pathlib import Path
+import os
+import re
+import sys
 
 def default_output(home=None):
     home = Path.home() if home is None else Path(home)
@@ -7,6 +10,15 @@ def default_output(home=None):
 
 def cache_directory(output):
     output = Path(output)
+    generation = os.environ.get("STEMULATE_CACHE_GENERATION", "")
+    if not generation:
+        # Also honor a force-installed venv invoked directly from Terminal.
+        try:
+            generation = (Path(sys.prefix).parent/"cache-generation").read_text().strip()
+        except (OSError, UnicodeError):
+            pass
+    if re.fullmatch(r"\d+\.\d+\.\d+\.[A-Za-z0-9]+", generation):
+        return output/f".stemulate-cache-{generation}"
     current, old = output/".stemulate-cache", output/".stemscribe-cache"
     return old if old.is_dir() and not current.exists() else current
 

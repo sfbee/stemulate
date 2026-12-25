@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
+import uuid
 import wave
 
 CACHE_VERSION = "demucs-4.0.1-pcm-v1"
@@ -27,10 +28,16 @@ def key_for(path, model):
 
 def read_cache(root, key, model, log):
     entry = root / key
-    if not entry.exists():
+    if not entry.exists() and not entry.is_symlink():
         return None
     try:
+        if entry.is_symlink() or (entry/"cache.json").is_symlink():
+            raise ValueError("cache symlink")
         meta = json.loads((entry/"cache.json").read_text())
+        if not isinstance(meta, dict) or not isinstance(meta.get("stems"), dict):
+            raise ValueError("invalid cache metadata")
+        if meta.get("device") not in ("cpu", "mps"):
+            raise ValueError("invalid cached device")
         if meta["key"] != key or meta["model"] != model or meta["version"] != CACHE_VERSION:
             raise ValueError("cache identity mismatch")
         if set(meta["stems"]) != expected_stems(model):
@@ -41,13 +48,26 @@ def read_cache(root, key, model, log):
             if path.is_symlink() or not path.is_file() or hash_file(path) != digest:
                 raise ValueError(f"invalid cached {name}")
             with wave.open(str(path),"rb") as w:
-                if not w.getnframes():
+                frames = w.getnframes()
+                if not frames:
                     raise ValueError(f"empty cached {name}")
+                w.setpos(frames - 1)
+                if len(w.readframes(1)) != w.getnchannels()*w.getsampwidth():
+                    raise ValueError(f"truncated cached {name}")
             stems[name] = path
         log("Reusing verified separated stems; Demucs skipped.")
         return stems, meta["device"]
     except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error) as exc:
         log(f"Cache entry ignored: {exc}. Running fresh separation.")
+        # Retain the damaged cache rather than repeatedly re-reading it. Only
+        # quarantine content-addressed entries; never move the root or a source.
+        if len(key) == 64 and all(c in "0123456789abcdef" for c in key):
+            try:
+                quarantine = root / f".corrupt-{key}-{uuid.uuid4().hex}"
+                entry.rename(quarantine)
+                log(f"Damaged stem cache quarantined: {quarantine}")
+            except OSError as move_error:
+                log(f"Could not quarantine cache; fresh transcription continues: {move_error}")
         return None
 
 def write_cache(root, key, model, stems, device, log):

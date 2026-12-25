@@ -4,6 +4,7 @@ set -eu
 RES="$1"; SESSION="$2"; MODE="$3"
 case "$MODE" in
  full) ENGINE="$RES/install-engine.sh";;
+ force) ENGINE="$RES/install-engine.sh";;
  update) ENGINE="$RES/update-engine.sh";;
  *) exit 64;;
 esac
@@ -23,4 +24,8 @@ export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
 exec > "$SESSION/setup.log" 2>&1
 echo "Stemulate graphical setup — $MODE"
 echo "Validating installation resources…"
-/bin/bash "$ENGINE"
+if [[ "$MODE" == force ]]; then
+  /bin/bash "$ENGINE" --force
+else
+  /bin/bash "$ENGINE"
+fi

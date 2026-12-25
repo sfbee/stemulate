@@ -1,4 +1,6 @@
 import tempfile
+import os
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 from stemulate.compat import default_output, cache_directory, migrate_settings, migrate_output_default
@@ -30,6 +32,23 @@ class CompatibilityTests(unittest.TestCase):
             self.assertEqual(cache_directory(previous.parent),previous)
             (home/"Stemulate").mkdir()
             self.assertEqual(default_output(home),home/"Stemulate")
+    def test_recovery_cache_generation_is_scoped_and_non_destructive(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            out=root/"album";out.mkdir()
+            original=out/".stemulate-cache";original.mkdir()
+            (original/"untouched").write_text("old cached stems")
+            legacy=out/".stemscribe-cache";legacy.mkdir()
+            with patch.dict(os.environ, {"STEMULATE_CACHE_GENERATION":"0.1.10.fresh123"}):
+                self.assertEqual(cache_directory(out),out/".stemulate-cache-0.1.10.fresh123")
+            with patch.dict(os.environ, {"STEMULATE_CACHE_GENERATION":"../invalid"}):
+                self.assertEqual(cache_directory(out),original)
+            release=root/"release";release.mkdir()
+            (release/"cache-generation").write_text("0.1.10.fresh123\n")
+            with patch.dict(os.environ, {"STEMULATE_CACHE_GENERATION":""}), patch("stemulate.compat.sys.prefix",str(release/"venv")):
+                self.assertEqual(cache_directory(out),out/".stemulate-cache-0.1.10.fresh123")
+            self.assertEqual((original/"untouched").read_text(),"old cached stems")
+            self.assertTrue(legacy.is_dir())
     def test_old_default_rewritten_once_custom_retained(self):
         home = Path("/fake-home")
         legacy = FakeSettings({"output": str(home/"StemScribe")})

@@ -5,7 +5,7 @@
 function stageFromLog(log, mode, previous) {
     var step = previous || 0;
     var match, pattern = /\[(\d)\/6\]/g;
-    if (mode === "full") {
+    if (mode === "full" || mode === "force") {
         while ((match = pattern.exec(log)) !== null) {
             step = Math.max(step, Math.min(6, Number(match[1])));
         }
@@ -20,6 +20,10 @@ function stageFromLog(log, mode, previous) {
     return {step:step,total:3,label:["","Checking previous installation","Updating the application package","Verifying and creating launcher"][step]};
 }
 
+function modeForIndex(eligible, index) {
+    return (eligible ? ["update","full","force"] : ["full","force"])[index] || "full";
+}
+
 function run(argv) {
     ObjC.import("Cocoa");
     var resources = String(argv[0]), session = String(argv[1]),
@@ -27,7 +31,7 @@ function run(argv) {
     var app = $.NSApplication.sharedApplication;
     app.setActivationPolicy($.NSApplicationActivationPolicyRegular);
     var manager = $.NSFileManager.defaultManager;
-    var eligible = prior === "0.1.8";
+    var eligible = prior === "0.1.9";
     var phase = "idle", mode = eligible ? "update" : "full", step = 0;
     var task = null, timer = null, lastLog = "";
     var controller, window, status, detail, progress, spinner, select, install, closeButton, logs, logView;
@@ -102,13 +106,14 @@ function run(argv) {
         var t=launchTask(executable,args); t.waitUntilExit; return Number(t.terminationStatus);
     }
     function chooseMode() {
-        mode=eligible && Number(select.indexOfSelectedItem)===0 ? "update":"full";
-        step=0; progress.maxValue=mode==="full"?6:3; progress.doubleValue=0;
+        mode=modeForIndex(eligible,Number(select.indexOfSelectedItem));
+        step=0; progress.maxValue=mode==="update"?3:6; progress.doubleValue=0;
         if (phase==="idle" || phase==="failed") {
-            statusText("Ready to "+(mode==="update"?"update":"install"),
+            statusText(mode==="force"?"Ready for force repair":"Ready to "+(mode==="update"?"update":"install"),
                 mode==="update"?"Reuses your installed Python, dependencies and model weights. No downloads.":
+                mode==="force"?"Fresh Python, packages and models; ignores old stem caches. Projects preserved. Internet required.":
                 "Installs or repairs the app and missing dependencies; allows several GB of downloads.");
-            install.title=$(mode==="update"?"Update Stemulate":"Install Stemulate");
+            install.title=$(mode==="force"?"Force repair":mode==="update"?"Update Stemulate":"Install Stemulate");
         }
     }
     function runningState() {
@@ -124,7 +129,7 @@ function run(argv) {
             statusText("Stemulate is ready","Installed for this account in ~/Applications. Existing project files are unchanged.");
             install.title=$("Open Stemulate");
         }else{
-            statusText("Setup did not complete",explanation || "Review the log, address the error, then retry.");
+            statusText("Setup did not complete",(explanation || "Review the log, address the error, then retry.")+(mode!=="force"?" Try Force clean install for damaged local state.":""));
             install.title=$("Retry setup");
         }
     }
@@ -158,9 +163,16 @@ function run(argv) {
     function start() {
         if(phase==="done"){if(!openPath(home+"/Applications/Stemulate.app"))alert("Could not open Stemulate","Open it from your personal Applications folder.");return;}
         if(phase==="installing" || phase==="brew")return;
-        mode=eligible && Number(select.indexOfSelectedItem)===0?"update":"full";
-        progress.maxValue=mode==="full"?6:3; progress.doubleValue=0;
-        if(mode==="full" && !manager.isExecutableFileAtPath("/opt/homebrew/bin/brew")){
+        mode=modeForIndex(eligible,Number(select.indexOfSelectedItem));
+        progress.maxValue=mode==="update"?3:6; progress.doubleValue=0;
+        if(mode==="force"){
+            var confirm=$.NSAlert.alloc.init;
+            confirm.messageText=$("Force clean installation?");
+            confirm.informativeText=$("A new isolated Python environment and fresh model downloads will be created. Old separated-stem caches will not be reused. Your original recordings, completed projects, settings and previous installation remain on disk. Quit Stemulate and allow several GB of free space.");
+            confirm.addButtonWithTitle("Force install"); confirm.addButtonWithTitle("Cancel");
+            if(Number(confirm.runModal)!==Number($.NSAlertFirstButtonReturn))return;
+        }
+        if(mode!=="update" && !manager.isExecutableFileAtPath("/opt/homebrew/bin/brew")){
             startBootstrap();
         }else startEngine();
     }
@@ -213,15 +225,16 @@ function run(argv) {
     app.delegate=controller;
     window=$.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0,0,720,570),
         $.NSTitledWindowMask|$.NSClosableWindowMask|$.NSMiniaturizableWindowMask,$.NSBackingStoreBuffered,false);
-    window.title=$("Stemulate Setup 0.1.9");
+    window.title=$("Stemulate Setup 0.1.10");
     window.releasedWhenClosed=false;window.delegate=controller;
     window.center;
     text(26,514,668,34,"Install Stemulate",28,true);
     text(28,472,664,38,"Local audio transcription · Apple Silicon Mac\nInstall for this account without changing your existing music projects.",13,false,$.NSColor.secondaryLabelColor);
     text(28,439,116,22,"Setup mode",13,true);
     select=$.NSPopUpButton.alloc.initWithFramePullsDown($.NSMakeRect(145,433,548,30),false);
-    if(eligible)select.addItemWithTitle("Quick offline update from 0.1.8");
+    if(eligible)select.addItemWithTitle("Quick offline update from 0.1.9");
     select.addItemWithTitle("Full install / repair (dependencies and AI models)");
+    select.addItemWithTitle("Force clean install / repair (fresh environment and stem cache)");
     select.target=controller;select.action="modeChanged:";window.contentView.addSubview(select);
     text(28,408,664,20,"Destination: ~/Applications/Stemulate.app",12,false,$.NSColor.secondaryLabelColor);
     status=text(28,363,628,30,"Ready to install",18,true);
@@ -249,7 +262,7 @@ function run(argv) {
     var quit=$.NSMenuItem.alloc.initWithTitleActionKeyEquivalent("Quit Stemulate Setup","closeSetup:","q");
     quit.target=controller;appmenu.addItem(quit);item.submenu=appmenu;menu.addItem(item);app.mainMenu=menu;
     chooseMode();
-    if(prior && !eligible) setLog("Detected installed Stemulate "+prior+". Choose full install / repair to continue.");
+    if(prior && !eligible) setLog("Detected installed Stemulate "+prior+". Choose full install / repair or force clean install to continue.");
     else setLog("Setup checks will appear here after you click Install or Update.");
     timer=$.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(0.75,controller,"tick:",null,true);
     window.makeKeyAndOrderFront(null);
@@ -257,4 +270,4 @@ function run(argv) {
     app.run;
 }
 
-if (typeof module !== "undefined" && module.exports) module.exports={stageFromLog:stageFromLog};
+if (typeof module !== "undefined" && module.exports) module.exports={stageFromLog:stageFromLog,modeForIndex:modeForIndex};

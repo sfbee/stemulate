@@ -6,8 +6,8 @@ import plistlib
 import shutil
 import zipfile
 
-VERSION="0.1.9"
-PRIOR="0.1.8"
+VERSION="0.1.10"
+PRIOR="0.1.9"
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parent.parent
 
@@ -32,12 +32,12 @@ def main():
     plist={"CFBundleExecutable":"StemulateSetup","CFBundleIdentifier":"org.stemulate.setup",
            "CFBundleName":"Stemulate Setup","CFBundleDisplayName":"Stemulate Setup",
            "CFBundlePackageType":"APPL","CFBundleShortVersionString":VERSION,
-           "CFBundleVersion":"10","CFBundleIconFile":"setup.icns","LSMinimumSystemVersion":"12.0",
+           "CFBundleVersion":"11","CFBundleIconFile":"setup.icns","LSMinimumSystemVersion":"12.0",
            "NSHighResolutionCapable":True}
     (contents/"Info.plist").write_bytes(plistlib.dumps(plist))
     for src,dst in (("launcher",mac/"StemulateSetup"),("setup.js",res/"setup.js"),
                     ("run-setup.sh",res/"run-setup.sh"),("homebrew-bootstrap.command",res/"homebrew-bootstrap.command"),
-                    ("setup.icns",res/"setup.icns")):
+                    ("setup.icns",res/"setup.icns"),("recovery.sh",res/"recovery.sh")):
         shutil.copy2(HERE/src,dst)
     (mac/"StemulateSetup").chmod(0o755)
     for name in ("run-setup.sh","homebrew-bootstrap.command"):
@@ -58,12 +58,13 @@ def main():
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 RES="$HERE/Install Stemulate.app/Contents/Resources"
-printf 'Choose [g] graphical setup, [i] full Terminal install/repair, [u] quick Terminal update from 0.1.8: '
+printf 'Choose [g] graphical setup, [i] full Terminal install/repair, [u] quick Terminal update from 0.1.9, [f] force clean repair: '
 read -r choice
 case "$choice" in
  g|G) exec "$HERE/Install Stemulate.app/Contents/MacOS/StemulateSetup";;
  i|I) exec /bin/bash "$RES/install-engine.sh";;
  u|U) exec /bin/bash "$RES/update-engine.sh";;
+ f|F) exec /bin/bash "$RES/install-engine.sh" --force;;
  *) echo "No changes made.";;
 esac
 """)

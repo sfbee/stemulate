@@ -67,6 +67,12 @@ class ReuseTests(unittest.TestCase):
             result2=transcribe(Config(song,out,instruments=("bass",)),lambda _:None,separator=split)
             self.assertEqual(len(calls),2)
             self.assertFalse(json.loads((result2/"manifest.json").read_text())["separation_reused"])
+            quarantined=list((out/".stemulate-cache").glob(".corrupt-*"))
+            self.assertEqual(len(quarantined),1)
+            self.assertEqual((quarantined[0]/"bass.wav").read_bytes(),b"broken")
+            result3=transcribe(Config(song,out,instruments=("bass",)),lambda _:None,separator=split)
+            self.assertEqual(len(calls),2)
+            self.assertTrue(json.loads((result3/"manifest.json").read_text())["separation_reused"])
 
 class FallbackTests(unittest.TestCase):
     @patch("stemulate.models.require")

@@ -107,3 +107,15 @@ The packaged PNG is used by Qt; the macOS ICNS is generated from the same
 artwork by `packaging/macos-gui/make_icon.py` and installed into both application
 bundles. Pillow is needed only to regenerate the artwork, not to run Stemulate.
 Appearance is an independent QSettings preference and does not affect inference.
+
+## Force recovery (v0.1.10)
+
+The setup GUI and Terminal fallback dispatch force mode to the full installer
+with `--force`. The new release owns a fresh Python, venv and model cache.
+`recovery.sh` records a validated generation identifier in the release and
+configures launcher model paths and the cache namespace. A later conventional
+update retains the generation. Force repair avoids scanning, changing or
+deleting user project directories. The active-release pointer changes only
+after package/model checks and staging; an existing valid installation stays
+available if validation fails. The normal cache reader also quarantines
+invalid hashed cache entries, allowing fresh separation to repopulate the key.
