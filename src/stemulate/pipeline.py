@@ -43,7 +43,7 @@ def export_groovee(project, target):
     return destination
 
 def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
-               separator=models.separate, normalize=models.normalize, progress=lambda *_:None):
+               separator=models.separate, normalize=models.normalize, progress=lambda *_:None, stem_ready=lambda *_:None):
     cfg.validate()
     reporter = Progress(progress)
     reporter.update(0, "Preparing input")
@@ -159,6 +159,7 @@ def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
                 info[name]["unplaced_tab_notes"] = export_tab(result / "tabs" / name, notes, tuning, cfg.max_fret)
                 info[name]["tab"] = f"tabs/{name}.txt"
                 info[name]["tab_events"] = f"tabs/{name}.tsv"
+            stem_ready(name,wav.absolute(),(final/"stems"/f"{name}.wav").absolute())
             reporter.update(start_pct+width, f"Completed {name}")
         reporter.update(95, "Writing multitrack MIDI and manifest")
         if not tracks:

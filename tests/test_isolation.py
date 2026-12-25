@@ -49,8 +49,15 @@ class IsolationTests(unittest.TestCase):
             root = Path(folder); source=root/"stems";source.mkdir()
             with wave.open(str(source/"bass.wav"),"wb") as w:
                 w.setnchannels(1);w.setsampwidth(2);w.setframerate(22050);w.writeframes(bytes(44100))
-            project = run_job(Config(source,root/"out"),lambda _:None)
+            events=[]
+            project = run_job(Config(source,root/"out"),lambda _:None,stem_ready=lambda *x:events.append(x))
             self.assertTrue((project/"midi"/"bass.mid").exists())
+            self.assertEqual(len(events),1)
+            name,staged,published=events[0]
+            self.assertEqual(name,"bass")
+            self.assertEqual(Path(published),project/"stems"/"bass.wav")
+            self.assertTrue(Path(published).is_file())
+            self.assertFalse(Path(staged).exists())
 
 if __name__ == "__main__":
     unittest.main()

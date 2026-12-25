@@ -201,6 +201,41 @@ when processing finishes or fails.
 The waveform glyphs and moving particles are illustrative, not extracted
 waveforms, detected notes, audio playback, or a second progress estimate.
 The existing progress bar and status remain the sources of actual job progress.
-Pause animation at any time without stopping inference; the visual state still
-updates. The drawing uses Qt's painter and a 20 fps timer active only while the
-preloader is visible, unpaused, and processing. No new dependencies are needed.
+The drawing uses Qt's painter and a 20 fps timer active only while the
+preloader is visible and processing. As of v0.1.6 the timer follows transcription pause/resume. No new dependencies are needed.
+
+## v0.1.6 — album organization, transcription pause and Finder navigation
+
+When choosing a WAV batch folder, Stemulate checks local container tags using
+the existing FFprobe command (up to eight WAV files sampled across the batch).
+Consistent album-artist tags take precedence over track artists; conflicting
+sampled tags are left blank for manual input. Untagged fields fall back to the
+folder name or hierarchy (for example Artist - Album, Artist/Album, or a CD
+subfolder). This is a heuristic, not an online metadata lookup.
+
+In batch mode, **Album library root** is independent of **Save projects**;
+it defaults to ~/Stemulate. Artist and Album can be edited, and the suggested
+directory is root/artist/album. The default/root or a previously applied
+suggestion is prefilled when both fields can be inferred; custom save paths
+are not replaced. **Use suggested path** applies edited names or overrides
+a custom save path. Illegal path characters are sanitized; no directories
+are created until a transcription starts. Each song still gets a separate
+uniquely named project folder within the selected destination.
+
+**Pause transcription** suspends the isolated POSIX job process group
+(including ordinary child inference processes) on macOS/Linux; **Resume
+transcription** continues the same job without restarting it. It also gates
+the batch between files. The GUI remains active, active elapsed time excludes
+pauses, and an inaccurate ETA is suppressed after pausing. The animation
+freezes automatically; the old animation-only pause button is removed.
+Pause is in-memory and not a checkpoint: RAM remains allocated, already
+submitted GPU work may finish, and the app must remain open. Resume before
+closing; Stop after current file resumes a paused job so it can finish.
+
+Double-click any saved batch row or track result to open its project folder.
+During transcription, completed instrument rows in the animation show an
+arrow and can be double-clicked to reveal their processed WAV in Finder
+(macOS) or open its containing directory on Linux. The WAV, MIDI and any
+tab/event outputs have been written at that point; the WAV is in temporary
+staging until the full project is atomically published. If the overall job
+fails, staging files are removed. Published completed projects stay intact.

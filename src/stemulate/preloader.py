@@ -1,9 +1,9 @@
 """Silent, lightweight Qt signal flow illustration; no audio analysis or playback."""
-from math import sin, pi
+from math import sin
 from time import monotonic
-from PySide6.QtCore import QRectF, QPointF, Qt, QTimer
+from PySide6.QtCore import QRectF, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QSizePolicy
 from .domain import STEMS
 from .visual_state import SignalFlowState
 
@@ -21,6 +21,7 @@ def alpha(color, opacity):
     return c
 
 class SignalCanvas(QWidget):
+    activated=Signal(str)
     def __init__(self, state, parent=None):
         super().__init__(parent)
         self.state = state
@@ -28,6 +29,8 @@ class SignalCanvas(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAccessibleName("Illustration of audio separation and transcription")
         self.motion_time = 0.0
+        self.setMouseTracking(True)
+        self.setToolTip("Double-click a completed instrument to reveal its processed stem.")
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -39,6 +42,32 @@ class SignalCanvas(QWidget):
         painter.scale(scale, scale)
         self.draw_diagram(painter)
         painter.end()
+
+    def lane_at(self,position):
+        scale=min(self.width()/960,self.height()/212)
+        if not scale:return None
+        x=(position.x()-(self.width()-960*scale)/2)/scale
+        y=(position.y()-(self.height()-212*scale)/2)/scale
+        if not 278<=x<=611:return None
+        rows=self.state.lanes
+        gap=27.0 if len(rows)>=5 else 34.0
+        for i,name in enumerate(rows):
+            center=110+(i-(len(rows)-1)/2)*gap
+            if abs(y-center)<=11 and name in self.state.completed:return name
+        return None
+
+    def mouseMoveEvent(self,event):
+        self.setCursor(Qt.CursorShape.PointingHandCursor if self.lane_at(event.position())
+                       else Qt.CursorShape.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def mouseDoubleClickEvent(self,event):
+        name=self.lane_at(event.position())
+        if name and event.button()==Qt.MouseButton.LeftButton:
+            self.activated.emit(name)
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
 
     @staticmethod
     def text(p, x, y, text, color=TEXT, size=12, bold=False):
@@ -118,7 +147,7 @@ class SignalCanvas(QWidget):
             track_color=alpha(color, .95 if bright else .42 if selected else .18)
             curve=self.path(p,(204,110,237,110,238,y,274,y),track_color,1.8 if bright else 1.1)
             if flowing:self.particle(p,curve,color,i*.17)
-            self.box(p,(278,y-11,333,22),PANEL,alpha(color,.8 if active else .23 if selected else .11),5)
+            self.box(p,(278,y-11,333,22),PANEL,alpha(color,.8 if active or complete else .23 if selected else .11),5)
             self.box(p,(285,y-6,4,12),track_color,radius=2)
             self.text(p,298,y+4,name.capitalize(),TEXT if selected or active else MUTED,12,active)
             # Abstract signal glyphs, not note data; colored only when involved.
@@ -131,6 +160,8 @@ class SignalCanvas(QWidget):
                 x=390+(self.motion_time*.55%1)*192
                 self.box(p,(x-6,y-9,12,18),alpha(color,.14),radius=3)
                 self.line(p,x,y-8,x,y+8,color,1.1)
+            if complete:
+                self.text(p,593,y+4,"↗",color,13,True)
             out=self.path(p,(615,y,669,y,717,110,765,110),
                           alpha(color,.77 if complete or active else .12),1.4)
             if active or (exporting and complete):
@@ -155,20 +186,15 @@ class SignalPreloader(QWidget):
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.tick)
         self.running=False
-        self.paused=False
         self.last_tick=0.0
         layout=QVBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(4)
         layout.addWidget(self.canvas,1)
         footer=QHBoxLayout()
-        caption=QLabel("Illustrative signal flow — not a live waveform or analysis of the recording.")
+        caption=QLabel("Double-click a completed instrument to reveal its WAV. Signal flow is illustrative.")
         caption.setWordWrap(True)
         footer.addWidget(caption,1)
-        self.pause=QPushButton("Pause animation")
-        self.pause.setCheckable(True)
-        self.pause.toggled.connect(self.set_paused)
-        footer.addWidget(self.pause)
         layout.addLayout(footer)
 
     def begin(self, lanes=STEMS, selected=STEMS, supplied=False):
@@ -188,13 +214,8 @@ class SignalPreloader(QWidget):
         self.running=False
         self.sync_timer()
 
-    def set_paused(self,paused):
-        self.paused=paused
-        self.pause.setText("Resume animation" if paused else "Pause animation")
-        self.sync_timer()
-
     def sync_timer(self):
-        if self.running and not self.paused and self.isVisible():
+        if self.running and self.isVisible():
             self.last_tick=monotonic()
             self.timer.start()
         else:

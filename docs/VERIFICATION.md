@@ -74,3 +74,12 @@ completed stem state, per-file reset, and timer stop on hide/completion.
 The single and batch GUI workflow tests passed with the preloader active and
 the result view restored after processing. No real audio or animation
 benchmark on macOS was performed.
+
+## v0.1.6 album organization, job pause and navigation
+36 core tests passed, including real FFmpeg/FFprobe WAV metadata reading,
+folder inference, conflict handling, path sanitation, and a real process
+group with a nested heartbeat process that stops and resumes. Four offscreen
+Qt smoke tests passed: single project, batch queue, preloader hit testing,
+and album suggestion/manual override plus actual worker pause/resume and
+final silent output. Linux OS-open dispatch was intercepted during the GUI
+tests. No native Apple Silicon or MPS suspension benchmark was performed.

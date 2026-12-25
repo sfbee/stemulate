@@ -63,3 +63,22 @@ GUI swaps the diagram for the result table during the job and restores it
 on completion/error. The batch running signal resets the illustration before
 each file. Model subprocesses and export logic are unchanged. No audio is
 generated or read by the visualizer.
+
+## Album suggestion and worker suspension (v0.1.6)
+
+`album.py` samples local WAV metadata with bounded FFprobe calls on a Qt
+background worker. Folder inference is a fallback, disagreements remain
+editable, and the base library root persists separately from the final path.
+No metadata is uploaded. Stale worker results are rejected using a token.
+
+`JobControl` creates only the top-level desktop job in a dedicated POSIX
+session. Nested model/FFmpeg processes inherit that process group; SIGSTOP
+and SIGCONT target only that group. A condition gates new job launches and
+batch file starts. Atomic project publishing remains unchanged. External
+adapters that deliberately start a new session may escape group suspension.
+
+A structured per-stem completion event emitted after all selected-stem
+outputs are written carries staging and prospective published WAV paths.
+The worker forwards it separately from log/progress, the GUI resets it
+between files, and completed-lane hit testing uses the same geometry as
+the drawing. Finder reveals the file rather than launching audio playback.

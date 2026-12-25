@@ -4,6 +4,21 @@ import re
 import time
 
 PREFIX = "@@STEMULATE_PROGRESS@@"
+STEM_PREFIX = "@@STEMULATE_STEM_READY@@"
+
+def encode_stem(name, staged, published):
+    return STEM_PREFIX + json.dumps({"name":name,"staged":str(staged),"published":str(published)})
+
+def decode_stem(line):
+    if not line.startswith(STEM_PREFIX):
+        return None
+    try:
+        fields=json.loads(line[len(STEM_PREFIX):])
+        if not all(isinstance(fields[k],str) for k in ("name","staged","published")):
+            return None
+        return fields["name"],fields["staged"],fields["published"]
+    except (ValueError,KeyError,TypeError):
+        return None
 
 def encode(percent, stage, eta):
     return PREFIX + json.dumps({"percent": percent, "stage": stage, "eta": eta})

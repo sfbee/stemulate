@@ -28,9 +28,9 @@ with tempfile.TemporaryDirectory() as d:
     failures=[]
     # Simulate the failure without loading Demucs; genuine jobs for the two silent cached WAVs.
     from stemulate.job_worker import run_job
-    def runner(cfg,log):
+    def runner(cfg,log,**kwargs):
         if cfg.source.name=="02.wav": raise RuntimeError("invalid WAV")
-        return run_job(cfg,log)
+        return run_job(cfg,log,**kwargs)
     def ready(window, app):
         assert window.output.text()==str(Path.home()/"Stemulate"), window.output.text()
         window.source.setText(str(source)); window.output.setText(str(out))
@@ -71,6 +71,17 @@ with tempfile.TemporaryDirectory() as d:
                     with patch("PySide6.QtGui.QDesktopServices.openUrl",return_value=True) as opener:
                         window.console.anchorClicked.emit(url)
                         opener.assert_called_once_with(url)
+                with patch("PySide6.QtGui.QDesktopServices.openUrl",return_value=True) as opener:
+                    window.queue.itemDoubleClicked.emit(window.queue.item(0,0))
+                    opener.assert_called_once_with(QUrl.fromLocalFile(str(window.batch_projects[0])))
+                    opener.reset_mock()
+                    window.queue.itemDoubleClicked.emit(window.queue.item(1,0)) # failed row
+                    opener.assert_not_called()
+                    window.queue.itemDoubleClicked.emit(window.queue.item(2,1))
+                    opener.assert_called_once_with(QUrl.fromLocalFile(str(window.batch_projects[2])))
+                    opener.reset_mock()
+                    window.table.itemDoubleClicked.emit(window.table.item(0,0))
+                    opener.assert_called_once_with(QUrl.fromLocalFile(str(window.project)))
                 window.reuse.click()
                 assert not window.batch.isChecked()
                 print("GUI batch, failure continuation, migration, queue selection, and clickable paths passed.")

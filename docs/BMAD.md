@@ -71,3 +71,12 @@ Source in local Git; MIT license; documented constraints; named input routing; r
   actual stage and active stem drive the visualization; batch resets per file;
   stop timer on hide, pause, completion or error; no additional model or audio
   dependency; no implication that decorative signals are measured waveforms.
+
+## v0.1.6 stories
+- S12: Suggest a destination by sampled WAV album metadata or folder hierarchy,
+  with separately persisted library root and editable artist/album. Verify
+  conflicts, fallback, path sanitation, and manual override.
+- S13: Pause and resume active transcription through the real process group;
+  keep GUI responsive, preserve the batch queue and avoid false ETA.
+- S14: Double-click a saved batch row or completed instrument lane to navigate
+  to the correct local output, without opening unprocessed files.

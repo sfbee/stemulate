@@ -2,6 +2,7 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from stemulate.preloader import SignalPreloader
 
@@ -24,16 +25,27 @@ QTest.qWait(110)
 assert widget.canvas.motion_time > 0
 image=widget.grab()
 assert not image.isNull()
-widget.pause.click()
+widget.stop()
 assert not widget.timer.isActive()
 t=widget.canvas.motion_time
 widget.advance("Transcribing bass")
 QTest.qWait(100)
 assert widget.canvas.motion_time==t and widget.state.active=="bass"
-widget.pause.click()
+widget.start()
 assert widget.timer.isActive()
 widget.advance("Completed bass")
 assert widget.state.completed=={"bass"}
+hits=[]
+widget.canvas.activated.connect(hits.append)
+scale=min(widget.canvas.width()/960,widget.canvas.height()/212)
+x=(widget.canvas.width()-960*scale)/2+400*scale
+y=(widget.canvas.height()-212*scale)/2+(110-1.5*27)*scale
+QTest.mouseDClick(widget.canvas,Qt.MouseButton.LeftButton,pos=QPoint(round(x),round(y)))
+assert hits==["bass"],hits
+# Pending drums must not activate.
+y=(widget.canvas.height()-212*scale)/2+(110-2.5*27)*scale
+QTest.mouseDClick(widget.canvas,Qt.MouseButton.LeftButton,pos=QPoint(round(x),round(y)))
+assert hits==["bass"]
 widget.begin()
 assert not widget.state.completed
 stack.setCurrentWidget(placeholder)

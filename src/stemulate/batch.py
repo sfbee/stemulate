@@ -40,7 +40,8 @@ class BatchResult:
         return f"{self.succeeded} saved · {self.failed} failed · {self.skipped} not processed"
 
 def run_batch(config, files, log=print, *, progress=lambda *_: None,
-              item_changed=lambda *_: None, stop_requested=lambda: False, runner=run_job):
+              item_changed=lambda *_: None, stop_requested=lambda: False, runner=run_job,
+              before_file=lambda:None):
     """Snapshot list, run one job at a time, continue after failure.
 
     Stop cooperatively between files; never interrupt an in-flight export.
@@ -55,6 +56,9 @@ def run_batch(config, files, log=print, *, progress=lambda *_: None,
     device = config.device
     last_pct = 0
     for index, source in enumerate(files):
+        if stop_requested():
+            break
+        before_file()
         if stop_requested():
             break
         prefix = f"File {index+1}/{total}: {source.name}"

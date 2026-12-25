@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 
 class ChildFailure(RuntimeError):
     def __init__(self, label, code, tail):
@@ -17,16 +18,83 @@ class ChildFailure(RuntimeError):
             detail = f"exit status {code}"
         super().__init__(f"{label} stopped ({detail}).\n" + "\n".join(tail)[-5000:])
 
-def run_child(module, args, log, *, label, env=None):
+class JobControl:
+    """Pause only a dedicated job session; nested subprocesses inherit its group."""
+    supported = os.name == "posix" and all(hasattr(signal,n) for n in ("SIGSTOP","SIGCONT"))
+
+    def __init__(self):
+        self._condition=threading.Condition()
+        self._paused=False
+        self._child=None
+
+    @property
+    def paused(self):
+        with self._condition:
+            return self._paused
+
+    def wait_until_running(self):
+        with self._condition:
+            while self._paused:
+                self._condition.wait()
+
+    def spawn(self, command, **kwargs):
+        with self._condition:
+            while self._paused:
+                self._condition.wait()
+            child=subprocess.Popen(command,start_new_session=self.supported,**kwargs)
+            self._child=child
+            return child
+
+    def _signal(self,sig):
+        child=self._child
+        if child is not None and child.poll() is None:
+            try:
+                os.killpg(child.pid,sig)
+            except ProcessLookupError:
+                # Job finished between the poll and signal.
+                pass
+
+    def pause(self):
+        if not self.supported:
+            raise RuntimeError("Process pause is supported on macOS and Linux.")
+        with self._condition:
+            if not self._paused:
+                self._signal(signal.SIGSTOP)
+                self._paused=True
+
+    def resume(self):
+        with self._condition:
+            if self._paused:
+                self._signal(signal.SIGCONT)
+                self._paused=False
+                self._condition.notify_all()
+
+    def release(self,child):
+        with self._condition:
+            if self._child is child:
+                self._child=None
+
+def run_child(module, args, log, *, label, env=None, control=None):
     command = [sys.executable, "-u", "-X", "faulthandler", "-m", module, *map(str, args)]
     tail = deque(maxlen=50)
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, errors="replace", env=env or os.environ.copy()) as child:
-        for line in child.stdout:
-            line = line.rstrip()
-            if line:
-                tail.append(line)
-                log(line)
-        code = child.wait()
+    spawn=control.spawn if control is not None else subprocess.Popen
+    child=spawn(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, errors="replace", env=env or os.environ.copy())
+    try:
+        with child:
+            try:
+                for line in child.stdout:
+                    line = line.rstrip()
+                    if line:
+                        tail.append(line)
+                        log(line)
+                code = child.wait()
+            except BaseException:
+                if control is not None:
+                    control.resume()
+                raise
+    finally:
+        if control is not None:
+            control.release(child)
     if code:
         raise ChildFailure(label, code, tail)
