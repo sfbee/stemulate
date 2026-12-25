@@ -42,7 +42,7 @@ def probe_tags(path):
     """FFprobe reads container metadata only, with a short timeout per local file."""
     try:
         result=subprocess.run(["ffprobe","-v","error","-show_entries","format_tags",
-                               "-of","json","-i",str(Path(path).absolute())],
+                               "-of","json","-protocol_whitelist","file","-f","wav","-i",str(Path(path).absolute())],
                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                               text=True,encoding="utf-8",errors="replace",timeout=2.5,check=True)
         tags=json.loads(result.stdout).get("format",{}).get("tags",{})
