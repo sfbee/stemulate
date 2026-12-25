@@ -52,7 +52,7 @@ def infer(name, input_file, tuning, seconds):
         low = min(low, min(tuning))
     def hz(p): return 440 * 2 ** ((p - 69) / 12)
     notes = []
-    with tempfile.TemporaryDirectory(prefix="stemscribe-pitch-") as temp:
+    with tempfile.TemporaryDirectory(prefix="stemulate-pitch-") as temp:
         mono = Path(temp)/"mono.wav"
         # Pre-resample to Basic Pitch's native sample rate, avoiding resampy at prediction time.
         normalize(input_file, mono, mono=True, rate=22050)

@@ -2,6 +2,7 @@
 import sys
 import time
 from pathlib import Path
+from .compat import default_output, migrate_settings
 from .domain import Config, GUITAR, BASS, STEMS
 from .progress import decode, quiet_info
 from .job_worker import run_job
@@ -42,12 +43,13 @@ def main(*, on_ready=None):
     class Window(QMainWindow):
         def __init__(self):
             super().__init__()
-            self.setWindowTitle("StemScribe · Local transcription")
+            self.setWindowTitle("Stemulate · Local transcription")
             self.resize(1010, 860)
             self.worker = None
             self.project = None
             self.mps_failed = False
-            self.preferences = QSettings("StemScribe", "StemScribe")
+            self.preferences = QSettings("Stemulate", "Stemulate")
+            migrate_settings(self.preferences, QSettings("StemScribe", "StemScribe"))
             self.started = 0.0
             self.eta_at = 0.0
             self.eta = None
@@ -58,7 +60,7 @@ def main(*, on_ready=None):
             central = QWidget()
             self.setCentralWidget(central)
             layout = QVBoxLayout(central)
-            title = QLabel("StemScribe")
+            title = QLabel("Stemulate")
             title.setStyleSheet("font-size: 26px; font-weight: 700;")
             layout.addWidget(title)
             layout.addWidget(QLabel("Audio → stems → MIDI + guitar / bass tablature"))
@@ -71,7 +73,7 @@ def main(*, on_ready=None):
             row.addWidget(self.button("Stem folder…", lambda: self.folder(self.source)))
             row.addWidget(self.button("Previous project…", self.previous_project))
             form.addRow("Local input", row)
-            self.output = QLineEdit(str(Path.home()/"StemScribe"))
+            self.output = QLineEdit(str(default_output()))
             form.addRow("Save projects", self.field(self.output, lambda: self.folder(self.output)))
             layout.addWidget(panel)
             self.settings = QGroupBox("Transcription settings")
@@ -156,7 +158,7 @@ def main(*, on_ready=None):
                 self.preferences.setValue(f"instruments/{name}", checkbox.isChecked())
             self.preferences.sync()
         def previous_project(self):
-            path = QFileDialog.getExistingDirectory(self, "Choose a StemScribe project", self.output.text())
+            path = QFileDialog.getExistingDirectory(self, "Choose a Stemulate project", self.output.text())
             if path:
                 folder = Path(path)
                 if not (folder/"manifest.json").is_file() or not (folder/"stems").is_dir():

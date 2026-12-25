@@ -8,11 +8,11 @@ import types
 import unittest
 from unittest.mock import patch
 import wave
-from stemscribe.domain import Config, STEMS
-from stemscribe.pipeline import transcribe
-from stemscribe import models, cache
-from stemscribe.process import ChildFailure
-from stemscribe.progress import Progress, encode, decode, quiet_info
+from stemulate.domain import Config, STEMS
+from stemulate.pipeline import transcribe
+from stemulate import models, cache
+from stemulate.process import ChildFailure
+from stemulate.progress import Progress, encode, decode, quiet_info
 
 def silent(path, frames=2000):
     with wave.open(str(path), "wb") as w:
@@ -63,15 +63,15 @@ class ReuseTests(unittest.TestCase):
                 calls.append(1); return {k:path for k in STEMS},"cpu"
             result=transcribe(Config(song,out,instruments=("bass",)),lambda _:None,separator=split)
             key=json.loads((result/"manifest.json").read_text())["stem_cache_key"]
-            (out/".stemscribe-cache"/key/"bass.wav").write_bytes(b"broken")
+            (out/".stemulate-cache"/key/"bass.wav").write_bytes(b"broken")
             result2=transcribe(Config(song,out,instruments=("bass",)),lambda _:None,separator=split)
             self.assertEqual(len(calls),2)
             self.assertFalse(json.loads((result2/"manifest.json").read_text())["separation_reused"])
 
 class FallbackTests(unittest.TestCase):
-    @patch("stemscribe.models.require")
-    @patch("stemscribe.models.normalize")
-    @patch("stemscribe.process.run_child")
+    @patch("stemulate.models.require")
+    @patch("stemulate.models.normalize")
+    @patch("stemulate.process.run_child")
     def test_mps_fallback_and_log(self, run_child, normalize, require):
         fake_torch = types.SimpleNamespace(backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda:True)))
         with tempfile.TemporaryDirectory() as d, patch.dict(sys.modules,{"torch": fake_torch}), patch.dict(os.environ,{},clear=True):

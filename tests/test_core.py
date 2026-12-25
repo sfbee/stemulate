@@ -7,11 +7,11 @@ import unittest
 import wave
 
 import numpy as np
-from stemscribe.domain import Note, Config, GUITAR, BASS
-from stemscribe.midi import vlq, write_midi
-from stemscribe.models import drum_mapping, estimate_drums, adapter_drums
-from stemscribe.pipeline import discover, transcribe, export_groovee
-from stemscribe.tab import place, export_tab
+from stemulate.domain import Note, Config, GUITAR, BASS
+from stemulate.midi import vlq, write_midi
+from stemulate.models import drum_mapping, estimate_drums, adapter_drums
+from stemulate.pipeline import discover, transcribe, export_groovee
+from stemulate.tab import place, export_tab
 
 def silence(path, seconds=1):
     with wave.open(str(path), "wb") as w:

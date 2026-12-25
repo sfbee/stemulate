@@ -8,11 +8,11 @@ from .process import run_child
 def run_job(config, log):
     from dataclasses import asdict
     import tempfile
-    with tempfile.TemporaryDirectory(prefix="stemscribe-job-") as folder:
+    with tempfile.TemporaryDirectory(prefix="stemulate-job-") as folder:
         request = Path(folder) / "request.json"
         response = Path(folder) / "response.json"
         request.write_text(json.dumps(asdict(config), default=str))
-        run_child("stemscribe.job_worker", [request, response], log, label="Transcription worker")
+        run_child("stemulate.job_worker", [request, response], log, label="Transcription worker")
         return Path(json.loads(response.read_text())["project"])
 
 def main():

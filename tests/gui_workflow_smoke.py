@@ -5,17 +5,24 @@ from pathlib import Path
 import tempfile
 import wave
 from PySide6.QtCore import QTimer, QSettings
-from stemscribe.gui import main
+from stemulate.gui import main
 
 with tempfile.TemporaryDirectory() as d:
     root=Path(d); source=root/"stems";source.mkdir()
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,str(root/"prefs"))
+    legacy=QSettings("StemScribe","StemScribe")
+    legacy.setValue("bpm", 184)
+    legacy.setValue("device","cpu")
+    legacy.sync()
     for name in ("drums","bass"):
         with wave.open(str(source/f"{name}.wav"),"wb") as w:
             w.setnchannels(1);w.setsampwidth(2);w.setframerate(22050);w.writeframes(bytes(44100))
     failures=[]
     def ready(window,app):
+        assert window.windowTitle().startswith("Stemulate")
+        assert window.bpm.value()==184
+        assert window.device.currentText()=="cpu"
         window.source.setText(str(source));window.output.setText(str(root/"output"))
         window.device.setCurrentText("cpu")
         window.bpm.setValue(183)

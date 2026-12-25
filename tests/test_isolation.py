@@ -6,11 +6,11 @@ import unittest
 import wave
 from pathlib import Path
 from unittest.mock import patch
-from stemscribe.models import PitchEngine
-from stemscribe.pitch_worker import chunk_ranges, owned_events
-from stemscribe.process import run_child, ChildFailure
-from stemscribe.job_worker import run_job
-from stemscribe.domain import Config
+from stemulate.models import PitchEngine
+from stemulate.pitch_worker import chunk_ranges, owned_events
+from stemulate.process import run_child, ChildFailure
+from stemulate.job_worker import run_job
+from stemulate.domain import Config
 
 class IsolationTests(unittest.TestCase):
     def test_window_ownership(self):
@@ -29,8 +29,8 @@ class IsolationTests(unittest.TestCase):
                 run_child("fault_module", [], lines.append, label="test worker",env=env)
             self.assertEqual(ctx.exception.code,-signal.SIGTERM)
             self.assertIn("native before crash",str(ctx.exception))
-    @patch("stemscribe.models.require")
-    @patch("stemscribe.process.run_child")
+    @patch("stemulate.models.require")
+    @patch("stemulate.process.run_child")
     def test_retry(self, runner, require):
         calls = []
         def child(module, args, log, *, label, env):

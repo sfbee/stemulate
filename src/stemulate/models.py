@@ -23,7 +23,7 @@ GM_DRUMS = {"kick": 36, "snare": 38, "rim": 40, "closed_hat": 42, "pedal_hat": 4
 
 def require(module, extra):
     if importlib.util.find_spec(module) is None:
-        raise RuntimeError(f"Missing {module}. Install StemScribe with the [{extra}] extra.")
+        raise RuntimeError(f"Missing {module}. Install Stemulate with the [{extra}] extra.")
 
 def run(args):
     try:
@@ -96,7 +96,7 @@ class PitchEngine:
         for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                     "VECLIB_MAXIMUM_THREADS", "NUMBA_NUM_THREADS"):
             env[key] = "1"
-        with tempfile.TemporaryDirectory(prefix="stemscribe-pitch-job-") as folder:
+        with tempfile.TemporaryDirectory(prefix="stemulate-pitch-job-") as folder:
             request = Path(folder) / "request.json"
             response = Path(folder) / "response.json"
             for seconds, retry in ((45, False), (10, True)):
@@ -108,7 +108,7 @@ class PitchEngine:
                     env["NUMBA_DISABLE_JIT"] = "1"
                     self.log(f"{name}: retrying with 10-second ONNX windows and Numba JIT disabled.")
                 try:
-                    run_child("stemscribe.pitch_worker", [request, response], self.log,
+                    run_child("stemulate.pitch_worker", [request, response], self.log,
                               label=f"Basic Pitch {name}", env=env)
                 except ChildFailure as exc:
                     self.log(str(exc))

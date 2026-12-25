@@ -1,8 +1,8 @@
-# StemScribe
+# Stemulate
 
-**v0.1.2 • MIT • local song-to-MIDI and tablature workstation**
+**v0.1.3 • MIT • local song-to-MIDI and tablature workstation**
 
-StemScribe transcribes audio recordings and stems you supply from your own local files. It does not search for songs, download recordings, synthesize accompaniment, or fill missing parts. It separates a mix into estimated stems, transcribes detected notes, and exports individual Standard MIDI Files, a multi-track arrangement and estimated guitar/bass tablature. Everything is processed locally; the first Demucs run may download its pretrained **model weights**, not music.
+Stemulate transcribes audio recordings and stems you supply from your own local files. It does not search for songs, download recordings, synthesize accompaniment, or fill missing parts. It separates a mix into estimated stems, transcribes detected notes, and exports individual Standard MIDI Files, a multi-track arrangement and estimated guitar/bass tablature. Everything is processed locally; the first Demucs run may download its pretrained **model weights**, not music.
 
 ## Install on an Apple Silicon Mac
 
@@ -12,7 +12,7 @@ Open Terminal in this repository. Install prerequisites (Homebrew assumed):
 brew install ffmpeg libsndfile uv
 uv python install 3.10
 PYTHON="$(uv python find 3.10)" ./scripts/install-macos.sh
-.venv/bin/stemscribe
+.venv/bin/stemulate
 ```
 
 Use native ARM64 Python, not Rosetta. Python 3.10 is the upstream Basic Pitch Apple Silicon compatibility target; it is end-of-life and should be isolated in this local venv. The app's core works on newer Python but the model extras may not. For model compatibility this release pins Torch/Torchaudio 2.5.1 and Basic Pitch 0.4.0. Do not load untrusted Torch checkpoints; use the upstream Demucs named models only. The Mac dependency set was resolved, **not installed on actual macOS hardware**. See [verification](docs/VERIFICATION.md).
@@ -25,8 +25,8 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e '.[desktop,models,mcp,test]'
 python -m pip check
-stemscribe-cli doctor
-stemscribe
+stemulate-cli doctor
+stemulate
 ```
 
 On Linux the default PyPI Torch wheels may pull large GPU libraries; install matching official CPU Torch/Torchaudio 2.5.1 wheels first if desired. On macOS auto uses MPS if PyTorch reports it available, with per-operation CPU fallback enabled unless explicitly overridden. A failed MPS separation retries on CPU, and the desktop uses CPU for subsequent Auto jobs in the same session. Both pitch runtime choices use the bundled isolated ONNX CPU network; pitch faults retry using shorter windows.
@@ -36,11 +36,11 @@ For a no-model core/test install (no transcription of non-silent pitched audio),
 ## Desktop workflow
 
 1. Choose a local audio file (WAV, MP3, FLAC, AIFF, M4A, OGG or AAC) or a folder of already isolated stems.
-2. Pick an output folder (e.g. `/Volumes/beef stew/StemScribe`).
+2. Pick an output folder (e.g. `/Volumes/beef stew/Stemulate`).
 3. Choose separation model: six stems (guitar/piano experimental) or standard four stems. Choose CPU if you encounter MPS issues.
 4. Set the song BPM if known (default 120), guitar/bass tuning (MIDI numbers low → high), and maximum fret. This BPM is MIDI metadata, not automatic beat detection; note onset times remain in seconds.
 5. Select the instruments to transcribe. Optionally select a custom drum map, a trusted external drum adapter, or an existing Groovee MIDI import folder.
-6. Stem cache is on by default: matching source bytes and separation model reuse verified local WAV stems from the output folder's hidden .stemscribe-cache directory. Uncheck the cache to force a fresh separation. All stems remain in the project, even if you select only some for MIDI/tab.
+6. Stem cache is on by default: matching source bytes and separation model reuse verified local WAV stems from the output folder's hidden .stemulate-cache directory. Uncheck the cache to force a fresh separation. All stems remain in the project, even if you select only some for MIDI/tab.
 7. Click **Transcribe**. The desktop stays responsive; progress is stage-based and indeterminate. Current release has no mid-job cancellation; wait for completion. Click **Open output** to find the exports.
 
 Stem folder filenames must be `drums`, `bass`, `guitar`, `piano`, `vocals`, or `other` with a supported audio extension. Use only the stems you actually have; missing stems are not reconstructed. Stems should share the same start time. Multiple guitars must be transcribed as separate jobs using separately supplied stems if needed; the app cannot distinguish rhythm and lead reliably from a mix.
@@ -49,17 +49,17 @@ Stem folder filenames must be `drums`, `bass`, `guitar`, `piano`, `vocals`, or `
 
 ```bash
 source .venv/bin/activate
-stemscribe-cli doctor
-stemscribe-cli transcribe "/path/to/your-recording.wav" \
-  --output "$HOME/StemScribe" --bpm 185 --device auto
+stemulate-cli doctor
+stemulate-cli transcribe "/path/to/your-recording.wav" \
+  --output "$HOME/Stemulate" --bpm 185 --device auto
 
-stemscribe-cli transcribe "/path/to/my-stems" \
-  --output "/Volumes/beef stew/StemScribe" --pitch-runtime cpu \
+stemulate-cli transcribe "/path/to/my-stems" \
+  --output "/Volumes/beef stew/Stemulate" --pitch-runtime cpu \
   --guitar 38,45,50,55,59,64 --bass 26,33,38,43 \
   --drum-map docs/drum-map.example.json
 ```
 
-The second example configures drop-D guitar and bass. Standard six-string tuning is 40,45,50,55,59,64; standard bass is 28,33,38,43. See `stemscribe-cli transcribe --help`.
+The second example configures drop-D guitar and bass. Standard six-string tuning is 40,45,50,55,59,64; standard bass is 28,33,38,43. See `stemulate-cli transcribe --help`.
 
 ## Output
 
@@ -147,8 +147,20 @@ The MIT license covers this application's own code, not dependencies, model chec
 ## v0.1.2 workflow improvements
 
 - Settings, checkboxes, paths, tuning and cache preference persist with Qt settings.
-- **Previous project…** accepts a prior StemScribe project (including v0.1.0/0.1.1 projects) and bypasses Demucs. **Reuse these stems** selects the just-completed project. Selected missing stems are reported and skipped; selecting only unavailable stems yields an error.
-- The automatic cache matches SHA-256 of supplied input bytes, separation model and cache schema. Complete stem sets are stored atomically and verified against their WAV checksums when reused. Cache is local to the chosen output folder and uses additional disk space; with StemScribe closed, remove the hidden .stemscribe-cache directory if you want to free that space. This does not remove exported project stems. Cache off neither reads nor writes the cache.
+- **Previous project…** accepts a prior Stemulate project (including v0.1.0/0.1.1 projects) and bypasses Demucs. **Reuse these stems** selects the just-completed project. Selected missing stems are reported and skipped; selecting only unavailable stems yields an error.
+- The automatic cache matches SHA-256 of supplied input bytes, separation model and cache schema. Complete stem sets are stored atomically and verified against their WAV checksums when reused. Cache is local to the chosen output folder and uses additional disk space; with Stemulate closed, remove the hidden .stemulate-cache directory if you want to free that space. This does not remove exported project stems. Cache off neither reads nor writes the cache.
 - Progress assigns estimated weight to separation (45%), selected stems (50%) and export (5%); Demucs progress and completed pitch windows refine the estimate. ETA is rough and may be recalculated, especially during retry or model initialization.
 - Known optional-runtime warnings and intermediate progress noise are hidden from the desktop, but the full raw diagnostics are captured in app.log when launched by the macOS app launcher.
-- CLI example: stemscribe-cli transcribe "/path/to/song.wav" --instruments drums bass guitar --device cpu. Pass --no-cache to bypass automatic reuse; use a project directory as input to reuse its stems.
+- CLI example: stemulate-cli transcribe "/path/to/song.wav" --instruments drums bass guitar --device cpu. Pass --no-cache to bypass automatic reuse; use a project directory as input to reuse its stems.
+
+## v0.1.3 — Stemulate (formerly StemScribe)
+
+The app, distribution, Python package and CLI are now Stemulate: use
+`stemulate`, `stemulate-cli`, and `python -m stemulate.gui`. The new desktop launcher is Stemulate.app.
+Existing StemScribe projects remain compatible with Previous project… and
+Reuse these stems. The previous default output directory remains in use if
+it exists and no new Stemulate output directory exists; custom saved paths
+are migrated without being moved. The first GUI launch copies missing
+preferences from the legacy Qt settings once, without changing the old
+preferences. Existing .stemscribe-cache directories are reused if present;
+new caches use .stemulate-cache. The manifest schema and cache key are unchanged.

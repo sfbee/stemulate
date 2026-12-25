@@ -15,5 +15,5 @@ else
   .venv/bin/python -m pip install -e '.[desktop,models,mcp,test]'
 fi
 .venv/bin/python -m pip check
-.venv/bin/stemscribe-cli doctor
-echo "Launch: .venv/bin/stemscribe"
+.venv/bin/stemulate-cli doctor
+echo "Launch: .venv/bin/stemulate"

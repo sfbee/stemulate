@@ -11,6 +11,7 @@ import uuid
 import numpy as np
 from .domain import Config, STEMS, AUDIO_EXTS, Note
 from . import models, cache
+from .compat import cache_directory
 from .progress import Progress, separation_percent, pitch_window_end
 from .midi import write_midi
 from .tab import export_tab
@@ -50,7 +51,7 @@ def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
     cfg.output.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", cfg.source.stem).strip("-")[:60] or "song"
     final = cfg.output / f"{slug}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}"
-    with tempfile.TemporaryDirectory(prefix=".stemscribe-", dir=cfg.output) as temp:
+    with tempfile.TemporaryDirectory(prefix=".stemulate-", dir=cfg.output) as temp:
         root = Path(temp)
         work, result = root / "work", root / "result"
         work.mkdir()
@@ -64,7 +65,7 @@ def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
             log("Using supplied stems; no separation.")
         else:
             cached = None
-            cache_root = cfg.output/".stemscribe-cache"
+            cache_root = cache_directory(cfg.output)
             if cfg.reuse_cache:
                 reporter.update(2, "Checking stem cache")
                 source_signature = cache.signature(cfg.source)

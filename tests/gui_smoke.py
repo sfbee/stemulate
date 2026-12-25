@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import wave
 from PySide6.QtCore import QTimer
-from stemscribe.gui import main
+from stemulate.gui import main
 
 with tempfile.TemporaryDirectory() as d:
     root = Path(d); source = root/"stems"; source.mkdir()

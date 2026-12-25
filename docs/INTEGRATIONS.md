@@ -14,10 +14,10 @@ Custom maps override named classes in docs/drum-map.example.json. The defaults a
 
 ## Groovee
 
-Use an existing folder that Groovee is configured to scan. StemScribe does not know your Groovee installation's schema or ingest command.
+Use an existing folder that Groovee is configured to scan. Stemulate does not know your Groovee installation's schema or ingest command.
 
 ```bash
-stemscribe-cli groovee-copy "/path/to/project" "/path/to/groovee/reference-midi"
+stemulate-cli groovee-copy "/path/to/project" "/path/to/groovee/reference-midi"
 ```
 
 This copies drum MIDI byte-for-byte to a unique project-based filename and refuses overwrite. Future work: read Groovee's actual manifest/API and create a versioned integration.
@@ -30,16 +30,16 @@ Install/configure your Ableton MCP server and its Live remote script separately.
 {"argv":["uvx","mcp-server-ableton-live@2.0.1"]}
 ```
 
-After installing StemScribe's mcp extra, discover the actual tool schemas:
+After installing Stemulate's mcp extra, discover the actual tool schemas:
 
 ```bash
-stemscribe-cli mcp docs/ableton-mcp.example.json
+stemulate-cli mcp docs/ableton-mcp.example.json
 ```
 
 When the server advertises a relevant tool, explicitly call it with the documented argument object:
 
 ```bash
-stemscribe-cli mcp docs/ableton-mcp.example.json \
+stemulate-cli mcp docs/ableton-mcp.example.json \
   --tool '<advertised tool name>' --arguments '<valid JSON object>'
 ```
 

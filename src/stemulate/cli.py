@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
+from .compat import default_output
 from .domain import Config, GUITAR, BASS, STEMS
 from .pipeline import transcribe, export_groovee
 
@@ -20,12 +21,12 @@ def doctor():
         print(f"{name}: {'present (import not tested)' if importlib.util.find_spec(name) else 'MISSING'}")
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="stemscribe-cli")
+    parser = argparse.ArgumentParser(prog="stemulate-cli")
     subs = parser.add_subparsers(dest="command", required=True)
     subs.add_parser("doctor")
     p = subs.add_parser("transcribe", help="Transcribe a local audio file or named stem directory")
     p.add_argument("source", type=Path)
-    p.add_argument("--output", type=Path, default=Path.home()/"StemScribe")
+    p.add_argument("--output", type=Path, default=default_output())
     p.add_argument("--bpm", type=float, default=120)
     p.add_argument("--device", choices=["auto", "cpu", "mps"], default="auto")
     p.add_argument("--separator", choices=["htdemucs_6s", "htdemucs"], default="htdemucs_6s")
@@ -61,7 +62,7 @@ def main(argv=None):
             print(asyncio.run(mcp_request(args.config, args.tool, json.loads(args.arguments))))
         return 0
     except Exception as exc:
-        print(f"StemScribe: {exc}", file=sys.stderr)
+        print(f"Stemulate: {exc}", file=sys.stderr)
         return 1
 
 if __name__ == "__main__":

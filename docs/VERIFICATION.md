@@ -24,7 +24,7 @@
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
 QT_QPA_PLATFORM=offscreen .venv/bin/python tests/gui_smoke.py
-.venv/bin/stemscribe-cli doctor
+.venv/bin/stemulate-cli doctor
 .venv/bin/python -m pip check
 ```
 
@@ -39,3 +39,14 @@ Reported Mac log stopped at Basic Pitch prediction on bass without a Python trac
 ## v0.1.2 workflow update
 
 23 core tests pass on Python 3.10 with NumPy 1.26.4, including existing crash isolation and MIDI tests plus cache reuse, content/model invalidation, corrupted cache bypass, selected tracks, prior-project reuse, progress events, and simulated MPS failure with automatic per-operation fallback enabled and actual failure details logged. Offscreen PySide6 6.8.3 workflow smoke verifies instrument choices, persisted preferences, 100% progress, retaining unselected stems, and a second reuse job. No actual Demucs or MPS hardware run was performed for this release. ETA is a stage-weighted approximation and not a benchmark.
+
+## v0.1.3 Stemulate rebrand
+
+25 core tests pass, including preservation and migration of legacy Qt
+preferences, project defaults and model-cache selection. Offscreen Qt workflow
+passed under the new identity, including legacy preference migration.
+An offline wheel upgrade in a Linux test environment confirmed that the
+old and new distributions coexist and the new CLI is available.
+The updater and full installer passed shell syntax checks and simulated
+macOS installer lifecycle checks, including application replacement and
+failure preservation. The full installer was not run on actual macOS hardware.

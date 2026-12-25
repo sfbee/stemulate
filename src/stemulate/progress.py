@@ -3,7 +3,7 @@ import json
 import re
 import time
 
-PREFIX = "@@STEMSCRIBE_PROGRESS@@"
+PREFIX = "@@STEMULATE_PROGRESS@@"
 
 def encode(percent, stage, eta):
     return PREFIX + json.dumps({"percent": percent, "stage": stage, "eta": eta})
