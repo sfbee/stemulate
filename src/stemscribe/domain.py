@@ -35,8 +35,12 @@ class Config:
     drum_map: Path | None = None
     drum_adapter: Path | None = None
     groovee_dir: Path | None = None
+    instruments: tuple[str, ...] = STEMS
+    reuse_cache: bool = True
 
     def validate(self):
+        if not self.instruments or len(set(self.instruments)) != len(self.instruments) or set(self.instruments) - set(STEMS):
+            raise ValueError("Select at least one valid instrument.")
         if not self.source.exists():
             raise ValueError("Choose an existing local audio file or stem folder.")
         if self.source.is_file() and self.source.suffix.lower() not in AUDIO_EXTS:

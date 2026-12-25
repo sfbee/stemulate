@@ -69,6 +69,7 @@ def infer(name, input_file, tuning, seconds):
                                  minimum_note_length=minimum, minimum_frequency=hz(low),
                                  maximum_frequency=hz(high))[2]
                 notes.extend(owned_events(events, start, end, left, right, rate))
+                print(f"{name}: completed ONNX window {i+1} ({end/rate:.1f} s)", flush=True)
     return sorted(notes, key=lambda n: (n.start, n.pitch))
 
 def main():

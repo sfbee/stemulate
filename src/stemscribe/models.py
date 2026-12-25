@@ -42,6 +42,8 @@ def normalize(path, destination, mono=False, rate=44100):
 
 def separate(path, stage, config, log):
     require("demucs", "models")
+    os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+    from .process import run_child, ChildFailure
     import torch
     mps = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
     device = "mps" if config.device == "mps" or (config.device == "auto" and mps) else "cpu"
@@ -50,12 +52,14 @@ def separate(path, stage, config, log):
     raw = stage / "separated"
     def call(d):
         log(f"Separating with {config.separator} on {d}; first run may fetch model weights.")
-        run([sys.executable, "-m", "demucs.separate", "-n", config.separator, "-d", d, "-o", raw, mix])
+        run_child("demucs.separate", ["-n", config.separator, "-d", d, "-o", raw, mix], log,
+                  label=f"Demucs {d}", env=os.environ.copy())
     try:
         call(device)
-    except RuntimeError:
+    except ChildFailure as exc:
         if device != "mps":
             raise
+        log(f"MPS failure details: {exc}")
         log("MPS separation failed; retrying on CPU.")
         shutil.rmtree(raw, ignore_errors=True)
         device = "cpu"

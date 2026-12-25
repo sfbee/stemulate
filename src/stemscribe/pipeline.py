@@ -10,11 +10,14 @@ import tempfile
 import uuid
 import numpy as np
 from .domain import Config, STEMS, AUDIO_EXTS, Note
-from . import models
+from . import models, cache
+from .progress import Progress, separation_percent, pitch_window_end
 from .midi import write_midi
 from .tab import export_tab
 
 def discover(folder):
+    if (folder/"manifest.json").is_file() and (folder/"stems").is_dir():
+        folder = folder/"stems"
     found = {}
     for path in sorted(folder.iterdir()):
         name = path.stem.lower()
@@ -39,8 +42,10 @@ def export_groovee(project, target):
     return destination
 
 def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
-               separator=models.separate, normalize=models.normalize):
+               separator=models.separate, normalize=models.normalize, progress=lambda *_:None):
     cfg.validate()
+    reporter = Progress(progress)
+    reporter.update(0, "Preparing input")
     mapping = models.drum_mapping(cfg.drum_map)
     cfg.output.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", cfg.source.stem).strip("-")[:60] or "song"
@@ -52,16 +57,61 @@ def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
         result.mkdir()
         for folder in ("stems", "midi", "tabs", "events"):
             (result / folder).mkdir()
+        reused, cache_key = False, None
         if cfg.source.is_dir():
             paths, device = discover(cfg.source), "not used"
+            reused = True
             log("Using supplied stems; no separation.")
         else:
-            paths, device = separator(cfg.source, work, cfg, log)
+            cached = None
+            cache_root = cfg.output/".stemscribe-cache"
+            if cfg.reuse_cache:
+                reporter.update(2, "Checking stem cache")
+                source_signature = cache.signature(cfg.source)
+                cache_key = cache.key_for(cfg.source, cfg.separator)
+                cached = cache.read_cache(cache_root, cache_key, cfg.separator, log)
+                if cache.signature(cfg.source) != source_signature:
+                    raise RuntimeError("Input file changed during cache lookup. Retry with a stable file.")
+            if cached:
+                paths, device = cached
+                reused = True
+            else:
+                reporter.update(3, "Separating instruments")
+                separating_stage = "Separating instruments"
+                def separation_log(message):
+                    nonlocal separating_stage
+                    log(message)
+                    if message.startswith("MPS separation failed"):
+                        separating_stage = "Retrying separation on CPU"
+                        reporter.update(reporter.value, separating_stage)
+                    elif message.startswith("Separating with") and separating_stage != "Retrying separation on CPU":
+                        separating_stage = "Separating instruments on " + ("MPS" if " on mps" in message else "CPU")
+                        reporter.update(reporter.value, separating_stage)
+                    pct = separation_percent(message)
+                    if pct is not None:
+                        reporter.update(3 + 40*pct/100, separating_stage)
+                paths, device = separator(cfg.source, work, cfg, separation_log)
+                if cfg.reuse_cache and cache.signature(cfg.source) == source_signature:
+                    cache.write_cache(cache_root, cache_key, cfg.separator, paths, device, log)
+        if reused:
+            reporter.reset_eta(45)
+        reporter.update(45, "Stems ready")
         pitch = None
         tracks, info = {}, {}
-        for name in STEMS:
-            if name not in paths:
-                continue
+        selected = [name for name in STEMS if name in cfg.instruments and name in paths]
+        unavailable = [name for name in cfg.instruments if name not in paths]
+        if unavailable:
+            log("Selected but unavailable stems: " + ", ".join(unavailable))
+        if not selected:
+            raise ValueError("None of the selected instruments are available in the source stems. Choose another stem or separation model.")
+        # Export every available stem for future reuse, even if not transcribed this run.
+        for name, source in paths.items():
+            if name not in selected:
+                normalize(source, result/"stems"/f"{name}.wav")
+        for index, name in enumerate(selected):
+            start_pct = 45 + 50*index/len(selected)
+            width = 50/len(selected)
+            reporter.update(start_pct, f"Transcribing {name}")
             log(f"Transcribing {name}…")
             wav = result / "stems" / f"{name}.wav"
             normalize(paths[name], wav)
@@ -81,8 +131,13 @@ def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
                     notes = models.estimate_drums(drum_data, drum_rate, mapping)
                     engine = "experimental spectral-flux estimator"
             else:
+                def pitch_log(message):
+                    log(message)
+                    end = pitch_window_end(message, name)
+                    if end is not None and duration > 0:
+                        reporter.update(start_pct + width*0.9*min(end/duration,1), f"Transcribing {name}")
                 if pitch is None:
-                    pitch = pitch_factory(cfg.pitch_runtime, log)
+                    pitch = pitch_factory(cfg.pitch_runtime, pitch_log)
                 tuning = cfg.guitar if name == "guitar" else cfg.bass if name == "bass" else None
                 notes = pitch.notes(name, wav, tuning)
                 engine = "Basic Pitch (isolated ONNX CPU; windowed)"
@@ -103,12 +158,16 @@ def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
                 info[name]["unplaced_tab_notes"] = export_tab(result / "tabs" / name, notes, tuning, cfg.max_fret)
                 info[name]["tab"] = f"tabs/{name}.txt"
                 info[name]["tab_events"] = f"tabs/{name}.tsv"
+            reporter.update(start_pct+width, f"Completed {name}")
+        reporter.update(95, "Writing multitrack MIDI and manifest")
         if not tracks:
             raise RuntimeError("No recognized source stems returned.")
         write_midi(result / "midi" / "arrangement.mid", tracks, cfg.bpm)
         manifest = {"schema_version": 1, "source_name": cfg.source.name, "bpm": cfg.bpm,
                     "tempo_mode": "user specified, constant; no quantization", "separator": cfg.separator if cfg.source.is_file() else None,
-                    "separation_device": device, "pitch_runtime_requested": cfg.pitch_runtime,
+                    "separation_device": device, "separation_reused": reused, "stem_cache_key": cache_key,
+                    "selected_instruments": list(cfg.instruments), "available_stems": list(paths),
+                    "pitch_runtime_requested": cfg.pitch_runtime,
                     "pitch_runtime_used": ("onnx" if getattr(pitch, "using_cpu", False) else "default") if pitch else None,
                     "tracks": info, "arrangement": "midi/arrangement.mid",
                     "guitar_tuning": cfg.guitar, "bass_tuning": cfg.bass, "max_fret": cfg.max_fret,
@@ -122,10 +181,11 @@ def transcribe(cfg: Config, log=print, *, pitch_factory=models.PitchEngine,
             manifest["warnings"].append("Drum estimator is experimental: one kick/snare/closed hat per onset; no tom/cymbal detail.")
         (result / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         result.rename(final)
-    if cfg.groovee_dir:
+    if cfg.groovee_dir and "drums" in tracks:
         try:
             log(f"Groovee MIDI copy: {export_groovee(final, cfg.groovee_dir)}")
         except (OSError, ValueError) as exc:
             log(f"Groovee copy failed, project saved: {exc}")
     log(f"Saved {final}")
+    reporter.update(100, "Complete")
     return final

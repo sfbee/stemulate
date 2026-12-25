@@ -1,6 +1,6 @@
 # StemScribe
 
-**v0.1.0 • MIT • local song-to-MIDI and tablature workstation**
+**v0.1.2 • MIT • local song-to-MIDI and tablature workstation**
 
 StemScribe transcribes audio recordings and stems you supply from your own local files. It does not search for songs, download recordings, synthesize accompaniment, or fill missing parts. It separates a mix into estimated stems, transcribes detected notes, and exports individual Standard MIDI Files, a multi-track arrangement and estimated guitar/bass tablature. Everything is processed locally; the first Demucs run may download its pretrained **model weights**, not music.
 
@@ -29,7 +29,7 @@ stemscribe-cli doctor
 stemscribe
 ```
 
-On Linux the default PyPI Torch wheels may pull large GPU libraries; install matching official CPU Torch/Torchaudio 2.5.1 wheels first if desired. On macOS auto uses MPS if PyTorch reports it available, otherwise CPU, and retries a failed MPS separation on CPU. Pitch auto uses Basic Pitch's default runtime (normally CoreML on supported Mac installations); choose CPU for the bundled ONNX network, or it retries ONNX if default prediction fails.
+On Linux the default PyPI Torch wheels may pull large GPU libraries; install matching official CPU Torch/Torchaudio 2.5.1 wheels first if desired. On macOS auto uses MPS if PyTorch reports it available, with per-operation CPU fallback enabled unless explicitly overridden. A failed MPS separation retries on CPU, and the desktop uses CPU for subsequent Auto jobs in the same session. Both pitch runtime choices use the bundled isolated ONNX CPU network; pitch faults retry using shorter windows.
 
 For a no-model core/test install (no transcription of non-silent pitched audio), use `pip install -e '.[desktop,test]'`.
 
@@ -39,8 +39,9 @@ For a no-model core/test install (no transcription of non-silent pitched audio),
 2. Pick an output folder (e.g. `/Volumes/beef stew/StemScribe`).
 3. Choose separation model: six stems (guitar/piano experimental) or standard four stems. Choose CPU if you encounter MPS issues.
 4. Set the song BPM if known (default 120), guitar/bass tuning (MIDI numbers low → high), and maximum fret. This BPM is MIDI metadata, not automatic beat detection; note onset times remain in seconds.
-5. Optionally select a custom drum map, a trusted external drum adapter, or an existing Groovee MIDI import folder.
-6. Click **Transcribe**. The desktop stays responsive; progress is stage-based and indeterminate. Current release has no mid-job cancellation; wait for completion. Click **Open output** to find the exports.
+5. Select the instruments to transcribe. Optionally select a custom drum map, a trusted external drum adapter, or an existing Groovee MIDI import folder.
+6. Stem cache is on by default: matching source bytes and separation model reuse verified local WAV stems from the output folder's hidden .stemscribe-cache directory. Uncheck the cache to force a fresh separation. All stems remain in the project, even if you select only some for MIDI/tab.
+7. Click **Transcribe**. The desktop stays responsive; progress is stage-based and indeterminate. Current release has no mid-job cancellation; wait for completion. Click **Open output** to find the exports.
 
 Stem folder filenames must be `drums`, `bass`, `guitar`, `piano`, `vocals`, or `other` with a supported audio extension. Use only the stems you actually have; missing stems are not reconstructed. Stems should share the same start time. Multiple guitars must be transcribed as separate jobs using separately supplied stems if needed; the app cannot distinguish rhythm and lead reliably from a mix.
 
@@ -142,3 +143,12 @@ See [BMAD-style plan](docs/BMAD.md), [architecture](docs/ARCHITECTURE.md), [veri
 - FFmpeg — license depends on installed build; executed separately.
 
 The MIT license covers this application's own code, not dependencies, model checkpoints, or the supplied recordings.
+
+## v0.1.2 workflow improvements
+
+- Settings, checkboxes, paths, tuning and cache preference persist with Qt settings.
+- **Previous project…** accepts a prior StemScribe project (including v0.1.0/0.1.1 projects) and bypasses Demucs. **Reuse these stems** selects the just-completed project. Selected missing stems are reported and skipped; selecting only unavailable stems yields an error.
+- The automatic cache matches SHA-256 of supplied input bytes, separation model and cache schema. Complete stem sets are stored atomically and verified against their WAV checksums when reused. Cache is local to the chosen output folder and uses additional disk space; with StemScribe closed, remove the hidden .stemscribe-cache directory if you want to free that space. This does not remove exported project stems. Cache off neither reads nor writes the cache.
+- Progress assigns estimated weight to separation (45%), selected stems (50%) and export (5%); Demucs progress and completed pitch windows refine the estimate. ETA is rough and may be recalculated, especially during retry or model initialization.
+- Known optional-runtime warnings and intermediate progress noise are hidden from the desktop, but the full raw diagnostics are captured in app.log when launched by the macOS app launcher.
+- CLI example: stemscribe-cli transcribe "/path/to/song.wav" --instruments drums bass guitar --device cpu. Pass --no-cache to bypass automatic reuse; use a project directory as input to reuse its stems.

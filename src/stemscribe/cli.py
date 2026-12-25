@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
-from .domain import Config, GUITAR, BASS
+from .domain import Config, GUITAR, BASS, STEMS
 from .pipeline import transcribe, export_groovee
 
 def tuning(value):
@@ -36,6 +36,8 @@ def main(argv=None):
     p.add_argument("--drum-map", type=Path)
     p.add_argument("--drum-adapter", type=Path)
     p.add_argument("--groovee-dir", type=Path)
+    p.add_argument("--instruments", nargs="+", choices=STEMS, default=STEMS)
+    p.add_argument("--no-cache", dest="reuse_cache", action="store_false")
     g = subs.add_parser("groovee-copy")
     g.add_argument("project", type=Path)
     g.add_argument("target", type=Path)

@@ -35,3 +35,7 @@ Next, run a real supplied stem and a supplied mix on your Mac and inspect the ma
 Reported Mac log stopped at Basic Pitch prediction on bass without a Python traceback. Root signal not confirmed. Desktop jobs and pitched stems are now isolated subprocesses with faulthandler and streamed logs. Both pitch runtime choices select ONNX CPU, with constrained threads, 45-second core windows and 2 seconds of context, and a shorter 10-second retry with Numba JIT disabled. This can alter estimated durations around boundaries. The pinned Basic Pitch 0.4.0 ONNX adapter is initialized directly to avoid its generic model constructor probing CoreML.
 
 19 tests pass, including simulated signal termination, retry behavior, window ownership and actual job subprocess handling of silence. Real Basic Pitch ONNX child inference returned no events on silence. The fix is not tested on Apple Silicon or on the user's source recording.
+
+## v0.1.2 workflow update
+
+23 core tests pass on Python 3.10 with NumPy 1.26.4, including existing crash isolation and MIDI tests plus cache reuse, content/model invalidation, corrupted cache bypass, selected tracks, prior-project reuse, progress events, and simulated MPS failure with automatic per-operation fallback enabled and actual failure details logged. Offscreen PySide6 6.8.3 workflow smoke verifies instrument choices, persisted preferences, 100% progress, retaining unselected stems, and a second reuse job. No actual Demucs or MPS hardware run was performed for this release. ETA is a stage-weighted approximation and not a benchmark.

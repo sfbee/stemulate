@@ -22,9 +22,11 @@ def main():
     for key in ("source", "output", "drum_map", "drum_adapter", "groovee_dir"):
         if params.get(key) is not None:
             params[key] = Path(params[key])
-    for key in ("guitar", "bass"):
+    for key in ("guitar", "bass", "instruments"):
         params[key] = tuple(params[key])
-    project = transcribe(Config(**params), log=lambda msg: print(msg, flush=True))
+    from .progress import encode
+    project = transcribe(Config(**params), log=lambda msg: print(msg, flush=True),
+                         progress=lambda pct,stage,eta: print(encode(pct,stage,eta), flush=True))
     response.write_text(json.dumps({"project": str(project)}))
 
 if __name__ == "__main__":
