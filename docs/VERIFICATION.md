@@ -83,3 +83,11 @@ Qt smoke tests passed: single project, batch queue, preloader hit testing,
 and album suggestion/manual override plus actual worker pause/resume and
 final silent output. Linux OS-open dispatch was intercepted during the GUI
 tests. No native Apple Silicon or MPS suspension benchmark was performed.
+
+## v0.1.7 graphical setup and MPS compatibility
+37 core tests passed, including the mocked macOS pinned-stack automatic CPU
+selection and explicit MPS retry. The setup JavaScript passed Node syntax
+and stage parser checks. The shell wrapper passed mocked exit-status and
+spaced-path checks. The native AppKit window and Gatekeeper flow cannot run
+in the Linux build workspace and remain unverified on a Mac. No claim of
+native MPS operator repair is made.

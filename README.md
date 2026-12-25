@@ -239,3 +239,28 @@ arrow and can be double-clicked to reveal their processed WAV in Finder
 tab/event outputs have been written at that point; the WAV is in temporary
 staging until the full project is atomically published. If the overall job
 fails, staging files are removed. Published completed projects stay intact.
+
+## v0.1.7 — graphical macOS setup and conservative Automatic device
+
+The downloadable installer is now a ZIP containing **Install Stemulate.app**.
+Open it in Finder and choose Full install / repair or Quick offline update
+(when a v0.1.6 installation is detected). The graphical setup uses the system
+JavaScript for Automation bridge and AppKit, rather than requiring Python or
+Qt before it can open. Installation stages and a live log are displayed;
+the success button opens the installed app. The previous Terminal installer
+is retained as an explicit fallback. If native Homebrew is missing, its
+official password / Command Line Tools step runs in Terminal and the GUI
+continues after it succeeds. Setup is provided unsigned and not notarized.
+
+For the pinned macOS PyTorch 2.5.1 / Demucs stack, **Automatic** now selects
+CPU instead of repeatedly attempting MPS separation. The reported
+`NotImplementedError: Output channels > 65536 not supported at the MPS device`
+was caught by the existing fallback but still wasted a failed separation
+attempt. Explicit MPS remains available with CPU retry. This is a compatibility
+workaround, not a repair to PyTorch or proof of successful MPS inference.
+
+The packaging source and instructions are in `packaging/macos-gui/`.
+Build the wheel and supply the v0.1.6 wheel for offline rollback, then run:
+```bash
+python packaging/macos-gui/build_installer.py --wheel /path/stemulate-0.1.7-py3-none-any.whl --previous-wheel /path/stemulate-0.1.6-py3-none-any.whl --output /path/dist
+```

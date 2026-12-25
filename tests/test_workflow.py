@@ -91,6 +91,28 @@ class FallbackTests(unittest.TestCase):
             self.assertEqual(set(stems),set(STEMS))
             self.assertIn("mock native operator unsupported","\n".join(log))
 
+    @patch("stemulate.models.platform.system",return_value="Darwin")
+    @patch("stemulate.models.require")
+    @patch("stemulate.models.normalize")
+    @patch("stemulate.process.run_child")
+    def test_pinned_macos_auto_skips_mps_explicit_still_attempts(self, run_child, normalize, require, system):
+        fake = types.SimpleNamespace(__version__="2.5.1",backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda:True)))
+        with tempfile.TemporaryDirectory() as d, patch.dict(sys.modules,{"torch":fake}):
+            root=Path(d); calls=[]; logs=[]
+            def backend(module,args,logger,*,label,env):
+                device=args[args.index("-d")+1]; calls.append(device)
+                if device=="mps": raise ChildFailure(label,1,["MPS conv1d unsupported"])
+                target=Path(args[args.index("-o")+1])/"htdemucs_6s"/"mix";target.mkdir(parents=True)
+                for name in STEMS:silent(target/f"{name}.wav")
+            run_child.side_effect=backend
+            auto=Config(root/"song.wav",root/"output")
+            _,device=models.separate(auto.source,root,auto,logs.append)
+            self.assertEqual(calls,["cpu"]);self.assertEqual(device,"cpu")
+            self.assertIn("Automatic device: using CPU","\n".join(logs))
+            manual=Config(root/"song.wav",root/"output",device="mps")
+            _,device=models.separate(manual.source,root,manual,logs.append)
+            self.assertEqual(calls,["cpu","mps","cpu"]);self.assertEqual(device,"cpu")
+
 class ProgressTests(unittest.TestCase):
     def test_monotonic(self):
         events=[]

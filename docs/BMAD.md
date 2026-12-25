@@ -80,3 +80,10 @@ Source in local Git; MIT license; documented constraints; named input routing; r
   keep GUI responsive, preserve the batch queue and avoid false ETA.
 - S14: Double-click a saved batch row or completed instrument lane to navigate
   to the correct local output, without opening unprocessed files.
+
+## v0.1.7 stories
+- S15: Install or update from a Finder-launched graphical wizard with native
+  progress status, logs and launch action. Bootstrap without Python/Qt; use
+  Terminal only for required Homebrew authorization or explicit fallback.
+- S16: Avoid repeatedly attempting the known incompatible MPS path on pinned
+  macOS PyTorch while preserving explicit MPS experimentation and CPU retry.

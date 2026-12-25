@@ -82,3 +82,20 @@ outputs are written carries staging and prospective published WAV paths.
 The worker forwards it separately from log/progress, the GUI resets it
 between files, and completed-lane hit testing uses the same geometry as
 the drawing. Finder reveals the file rather than launching audio playback.
+
+## Graphical setup and device selection (v0.1.7)
+
+The standalone setup app bundles a JXA/AppKit frontend and the two existing
+transactional shell engines. The launcher supplies a fresh per-session log
+directory and infers an eligible prior distribution from the existing venv
+metadata, while the update engine revalidates the installed version.
+The shell wrapper publishes an atomic numeric exit-status record; the GUI
+polls the bounded log tail for stage labels and never infers success from
+log message text. The Homebrew bootstrap is isolated into an interactive
+Terminal command because a GUI-launched noninteractive sudo must not prompt
+for credentials. Full installation still validates dependencies and models
+before updating the release pointer. The GUI does not force-kill a transaction.
+
+On macOS the pinned PyTorch 2.5.1 stack now defaults to CPU in Auto mode
+when MPS is available, due to the reported Metal conv1d limit. Explicit MPS
+can still use the existing failure-to-CPU path.

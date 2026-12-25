@@ -1,0 +1,30 @@
+Stemulate 0.1.7 — Graphical macOS Setup
+======================================
+1. Quit Stemulate and let any transcription finish.
+2. Extract the ZIP and double-click Install Stemulate.app.
+3. Choose Quick offline update (available when the installer detects 0.1.6)
+   or Full install / repair. Click Install or Update.
+4. Watch the status and log. Click Open Stemulate when setup succeeds.
+
+The GUI runs with macOS's built-in JavaScript for Automation / AppKit.
+It does not require Python, Qt, Xcode or Homebrew just to open the window.
+Full setup requires Internet and free disk space for dependencies and model
+weights. If Homebrew is missing, setup opens a Terminal for its official
+interactive installer; enter your password only at the macOS sudo prompt.
+After Homebrew finishes, graphical setup continues automatically.
+The normal setup and offline upgrade do not need a Terminal window.
+
+Installs for your current account, in ~/Applications/Stemulate.app.
+Existing audio projects, settings and model caches are preserved.
+Use Open logs to inspect the per-session folder under ~/Library/Logs/Stemulate.
+Keep the window open while installing; closing is disabled during the
+installation transaction. Setup has no force-cancel button.
+
+The downloaded setup app is unsigned and not Apple-notarized. If macOS
+prevents opening it, review the warning and, if you trust the downloaded
+source, approve the individual app in Privacy & Security. Do not disable
+Gatekeeper system-wide. The included Terminal fallback.command can launch
+the GUI directly or use the previous Terminal install/upgrade path.
+
+The installer was built and checked on Linux; native AppKit behavior,
+Gatekeeper approval and actual installation on macOS were not tested.

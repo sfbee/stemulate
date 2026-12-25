@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,6 +48,14 @@ def separate(path, stage, config, log):
     import torch
     mps = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
     device = "mps" if config.device == "mps" or (config.device == "auto" and mps) else "cpu"
+    # The pinned PyTorch 2.5.1 MPS convolution implementation can reject
+    # Demucs tensors even when PYTORCH_ENABLE_MPS_FALLBACK=1. Avoid a known
+    # failed full separation attempt in Auto; explicit MPS remains opt-in.
+    torch_version = str(getattr(torch, "__version__", "")).split("+", 1)[0]
+    if config.device == "auto" and device == "mps" and platform.system() == "Darwin" and torch_version == "2.5.1":
+        device = "cpu"
+        log("Automatic device: using CPU for pinned PyTorch 2.5.1/Demucs on macOS; MPS convolution compatibility issue. Select MPS explicitly to experiment.")
+
     mix = stage / "mix.wav"
     normalize(path, mix)
     raw = stage / "separated"

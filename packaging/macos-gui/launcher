@@ -1,0 +1,26 @@
+#!/bin/bash
+set -eu
+RES="$(cd "$(dirname "$0")/../Resources" && pwd -P)"
+LOG_DIR="$HOME/Library/Logs/Stemulate"
+mkdir -p "$LOG_DIR"
+SESSION="$(/usr/bin/mktemp -d "$LOG_DIR/gui-setup.XXXXXXXX")"
+# Detect existing distribution without launching a potentially broken Python.
+ROOT="$HOME/Library/Application Support/Stemulate"
+if [[ ! -f "$ROOT/current-release" ]]; then ROOT="$HOME/Library/Application Support/StemScribe"; fi
+PRIOR=""
+if [[ -f "$ROOT/current-release" ]]; then
+  IFS= read -r RELEASE < "$ROOT/current-release" || true
+  if [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[A-Za-z0-9]+$ && -x "$ROOT/releases/$RELEASE/venv/bin/python" ]]; then
+    shopt -s nullglob
+    FOUND=("$ROOT/releases/$RELEASE/venv/lib"/python*/site-packages/stemulate-*.dist-info)
+    if [[ "${#FOUND[@]}" == 1 ]]; then
+      PRIOR="$(basename "${FOUND[0]}" .dist-info)"
+      PRIOR="${PRIOR#stemulate-}"
+    fi
+  fi
+fi
+# JXA/AppKit are already part of macOS. GUI does not depend on Python or Brew.
+if ! /usr/bin/osascript -l JavaScript "$RES/setup.js" "$RES" "$SESSION" "$PRIOR" "$HOME" > "$SESSION/gui-runtime.log" 2>&1; then
+  /usr/bin/osascript -e 'display alert "Stemulate Setup could not open" message "See gui-runtime.log in the latest gui-setup folder under ~/Library/Logs/Stemulate. A Terminal fallback is included." as critical' >/dev/null 2>&1 || true
+  exit 1
+fi
