@@ -13,12 +13,13 @@ from .process import JobControl
 def main(*, on_ready=None):
     try:
         from PySide6.QtCore import QThread, Signal, Qt, QUrl, QSettings, QTimer
-        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtGui import QDesktopServices, QColor, QPixmap
         from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
             QFormLayout, QLabel, QLineEdit, QPushButton, QFileDialog, QComboBox, QDoubleSpinBox,
             QSpinBox, QTextBrowser, QGroupBox, QMessageBox, QProgressBar, QTableWidget,
             QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox, QStackedWidget, QSizePolicy)
         from .preloader import SignalPreloader
+        from .appearance import ICON_PATH, THEMES, app_icon, apply_theme, colors
     except ImportError:
         print("Install the desktop extra: pip install '.[desktop]'", file=sys.stderr)
         return 1
@@ -101,10 +102,20 @@ def main(*, on_ready=None):
             central = QWidget()
             self.setCentralWidget(central)
             layout = QVBoxLayout(central)
-            title = QLabel("Stemulate")
-            title.setStyleSheet("font-size: 26px; font-weight: 700;")
-            layout.addWidget(title)
-            layout.addWidget(QLabel("Audio → stems → MIDI + guitar / bass tablature"))
+            header=QHBoxLayout()
+            mark=QLabel();mark.setFixedSize(62,62)
+            mark.setPixmap(QPixmap(str(ICON_PATH)).scaled(62,62,Qt.AspectRatioMode.KeepAspectRatio,
+                                                         Qt.TransformationMode.SmoothTransformation))
+            mark.setAccessibleName("Stemulate fragmented waveform logo")
+            header.addWidget(mark)
+            brand=QVBoxLayout();brand.setSpacing(1)
+            title=QLabel("Stemulate");title.setObjectName("brandTitle");brand.addWidget(title)
+            subtitle=QLabel("Audio → stems → MIDI + guitar / bass tablature");subtitle.setObjectName("brandSubtitle");brand.addWidget(subtitle)
+            header.addLayout(brand,1)
+            self.theme=QComboBox();self.theme.addItems(list(THEMES));self.theme.setAccessibleName("Appearance")
+            self.theme.setToolTip("Choose the Midnight or Daybreak color theme")
+            header.addWidget(QLabel("Appearance"));header.addWidget(self.theme)
+            layout.addLayout(header)
             panel = QGroupBox("Source & destination")
             form = QFormLayout(panel)
             self.source = QLineEdit()
@@ -133,7 +144,7 @@ def main(*, on_ready=None):
             names.addWidget(self.detect_album_button)
             album_form.addRow("Artist / album",names)
             suggestion=QHBoxLayout()
-            self.album_preview=QLabel();self.album_preview.setWordWrap(True)
+            self.album_preview=QLabel();self.album_preview.setObjectName("albumPreview");self.album_preview.setWordWrap(True)
             self.album_preview.setTextFormat(Qt.TextFormat.PlainText)
             self.album_preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             suggestion.addWidget(self.album_preview,1)
@@ -141,7 +152,7 @@ def main(*, on_ready=None):
             self.apply_album.setEnabled(False)
             suggestion.addWidget(self.apply_album)
             album_form.addRow("Suggested destination",suggestion)
-            self.album_basis=QLabel();self.album_basis.setWordWrap(True)
+            self.album_basis=QLabel();self.album_basis.setObjectName("mutedText");self.album_basis.setWordWrap(True)
             self.album_basis.setTextFormat(Qt.TextFormat.PlainText)
             album_form.addRow("",self.album_basis)
             form.addRow(self.album_panel)
@@ -169,7 +180,7 @@ def main(*, on_ready=None):
             instruments = QHBoxLayout()
             self.instruments = {}
             for name in STEMS:
-                checkbox = QCheckBox(name.capitalize())
+                checkbox = QCheckBox(name.capitalize());checkbox.setProperty("stem",name)
                 checkbox.setChecked(True)
                 self.instruments[name] = checkbox
                 instruments.addWidget(checkbox)
@@ -189,8 +200,8 @@ def main(*, on_ready=None):
             layout.addWidget(self.settings)
             self.panel = panel
             controls = QHBoxLayout()
-            self.start = self.button("Transcribe", self.launch)
-            self.pause_job = self.button("Pause transcription",self.toggle_job_pause)
+            self.start = self.button("Transcribe", self.launch);self.start.setObjectName("primaryAction")
+            self.pause_job = self.button("Pause transcription",self.toggle_job_pause);self.pause_job.setObjectName("pauseAction")
             self.pause_job.setEnabled(False)
             if not JobControl.supported:
                 self.pause_job.setToolTip("Transcription pause requires macOS or Linux.")
@@ -206,8 +217,8 @@ def main(*, on_ready=None):
             controls.addWidget(self.progress, 1)
             layout.addLayout(controls)
             self.status = QLabel("Ready · first mixed-song run may download model weights.")
-            self.status.setWordWrap(True); layout.addWidget(self.status)
-            self.queue = QTableWidget(0, 3)
+            self.status.setObjectName("jobStatus");self.status.setWordWrap(True); layout.addWidget(self.status)
+            self.queue = QTableWidget(0, 3);self.queue.setAlternatingRowColors(True)
             self.queue.setHorizontalHeaderLabels(["WAV file", "Status", "Project / error"])
             self.queue.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
             self.queue.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
@@ -218,9 +229,10 @@ def main(*, on_ready=None):
             self.queue.setToolTip("Double-click a saved row to open its project folder.")
             self.queue.hide()
             layout.addWidget(self.queue, 1)
-            self.table = QTableWidget(0, 4)
+            self.table = QTableWidget(0, 4);self.table.setAlternatingRowColors(True)
             self.table.setHorizontalHeaderLabels(["Stem", "Notes", "Transcription engine", "Unplaced tab notes"])
             self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+            self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
             self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             self.table.itemDoubleClicked.connect(lambda _: self.open_output())
             self.table.setToolTip("Double-click a result to open the saved project folder.")
@@ -241,9 +253,28 @@ def main(*, on_ready=None):
             layout.addWidget(self.console)
             self.main_layout = layout
             warning = QLabel("Estimates only: mixed and layered instruments are not always separable. Drum inference and six-stem separation are experimental.")
-            warning.setWordWrap(True); layout.addWidget(warning)
+            warning.setObjectName("mutedText");warning.setWordWrap(True); layout.addWidget(warning)
             self.restore_preferences()
             self.album_mode_changed(self.batch.isChecked())
+            self.theme.currentTextChanged.connect(self.change_theme)
+            self.change_theme(self.theme.currentText())
+        def change_theme(self,name):
+            apply_theme(QApplication.instance(),name)
+            self.preferences.setValue("appearance",name)
+            c=colors(name)
+            self.console.document().setDefaultStyleSheet("a { color: "+c["link"]+"; }")
+            for index in range(self.table.rowCount()):
+                item=self.table.item(index,0)
+                if item and item.text() in c["stems"]:
+                    item.setForeground(QColor(c["stems"][item.text()]))
+            for index in range(self.queue.rowCount()):
+                self.color_queue(index)
+        def color_queue(self,index):
+            item=self.queue.item(index,1)
+            if item:
+                c=colors(self.theme.currentText())
+                hue={"Saved":c["filled"],"Failed":c["error"],"Running":c["accent"],"Not processed":c["warning"]}.get(item.text(),c["secondary"])
+                item.setForeground(QColor(hue))
         def restore_preferences(self):
             for key, edit in (("source", self.source), ("output", self.output), ("guitar", self.guitar),
                               ("bass", self.bass), ("map", self.map), ("adapter", self.adapter), ("groovee", self.groovee)):
@@ -252,6 +283,8 @@ def main(*, on_ready=None):
                 value = self.preferences.value(key, combo.currentText(), type=str)
                 if combo.findText(value) >= 0:
                     combo.setCurrentText(value)
+            appearance=self.preferences.value("appearance","Midnight",type=str)
+            if self.theme.findText(appearance)>=0:self.theme.setCurrentText(appearance)
             self.bpm.setValue(self.preferences.value("bpm", 120.0, type=float))
             self.fret.setValue(self.preferences.value("max_fret", 24, type=int))
             self.cache.setChecked(self.preferences.value("reuse_cache", True, type=bool))
@@ -266,6 +299,7 @@ def main(*, on_ready=None):
                 self.preferences.setValue(key, edit.text())
             for key, combo in (("separator", self.sep), ("device", self.device), ("runtime", self.runtime)):
                 self.preferences.setValue(key, combo.currentText())
+            self.preferences.setValue("appearance",self.theme.currentText())
             self.preferences.setValue("bpm", self.bpm.value())
             self.preferences.setValue("max_fret", self.fret.value())
             self.preferences.setValue("reuse_cache", self.cache.isChecked())
@@ -462,6 +496,7 @@ def main(*, on_ready=None):
                 for index, path in enumerate(files):
                     for col, value in enumerate((path.name, "Queued", "")):
                         self.queue.setItem(index, col, QTableWidgetItem(value))
+                    self.color_queue(index)
             if device == "cpu" and self.device.currentText() == "auto":
                 self.append_log("Using CPU because MPS failed earlier in this session.")
             self.start.setEnabled(False); self.settings.setEnabled(False); self.panel.setEnabled(False)
@@ -501,6 +536,8 @@ def main(*, on_ready=None):
                 self.table.insertRow(index)
                 for col, value in enumerate((name, details["notes"], details["engine"], details.get("unplaced_tab_notes", "—"))):
                     self.table.setItem(index, col, QTableWidgetItem(str(value)))
+                if name in colors(self.theme.currentText())["stems"]:
+                    self.table.item(index,0).setForeground(QColor(colors(self.theme.currentText())["stems"][name]))
         def done(self, path):
             self.show_project(path)
             self.status.setText(f"Saved: {self.project}")
@@ -561,6 +598,7 @@ def main(*, on_ready=None):
                 self.stem_paths = {}
                 self.preloader.begin(self.animation_lanes, self.animation_selected)
             self.queue.item(index, 1).setText(status)
+            self.color_queue(index)
             if item is not None:
                 if item.project is not None:
                     self.batch_projects[index] = item.project
@@ -628,6 +666,9 @@ def main(*, on_ready=None):
                 event.accept()
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    app.setApplicationName("Stemulate")
+    app.setApplicationDisplayName("Stemulate")
+    app.setWindowIcon(app_icon())
     window = Window()
     window.show()
     if on_ready is not None:

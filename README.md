@@ -264,3 +264,15 @@ Build the wheel and supply the v0.1.6 wheel for offline rollback, then run:
 ```bash
 python packaging/macos-gui/build_installer.py --wheel /path/stemulate-0.1.7-py3-none-any.whl --previous-wheel /path/stemulate-0.1.6-py3-none-any.whl --output /path/dist
 ```
+
+## v0.1.8 — visual refresh
+
+Stemulate's original fragmented-wave icon is now bundled in the desktop package,
+the graphical setup app and the installed macOS application. The **Appearance**
+selector offers Midnight (default dark theme) and Daybreak (light theme).
+The chosen theme is saved locally, and each instrument has its own accent color.
+The transcription engine, project paths and file formats are unchanged.
+
+Use the graphical setup bundle for a quick offline update from 0.1.7, or full
+install/repair for older versions. No new runtime dependencies are required
+for the visual refresh.

@@ -91,3 +91,13 @@ and stage parser checks. The shell wrapper passed mocked exit-status and
 spaced-path checks. The native AppKit window and Gatekeeper flow cannot run
 in the Linux build workspace and remain unverified on a Mac. No claim of
 native MPS operator repair is made.
+
+## v0.1.8 visual refresh
+
+- All 37 core unittest tests passed and all six offscreen Qt GUI smoke tests
+  passed, including icon loading, both theme renders and the appearance preference.
+- Dark and light screenshots were inspected in the Linux offscreen Qt environment.
+- Wheel contains the new PNG asset; installer ZIP integrity, icon resource/plist,
+  executable launcher, engine shell syntax and setup-stage JS tests verified.
+- Native AppKit setup execution, macOS Dock rendering and real Apple Silicon
+  inference remain unverified in this environment. No model changes were made.

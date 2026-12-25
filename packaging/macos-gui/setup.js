@@ -27,7 +27,7 @@ function run(argv) {
     var app = $.NSApplication.sharedApplication;
     app.setActivationPolicy($.NSApplicationActivationPolicyRegular);
     var manager = $.NSFileManager.defaultManager;
-    var eligible = prior === "0.1.6";
+    var eligible = prior === "0.1.7";
     var phase = "idle", mode = eligible ? "update" : "full", step = 0;
     var task = null, timer = null, lastLog = "";
     var controller, window, status, detail, progress, spinner, select, install, closeButton, logs, logView;
@@ -213,14 +213,14 @@ function run(argv) {
     app.delegate=controller;
     window=$.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0,0,720,570),
         $.NSTitledWindowMask|$.NSClosableWindowMask|$.NSMiniaturizableWindowMask,$.NSBackingStoreBuffered,false);
-    window.title=$("Stemulate Setup 0.1.7");
+    window.title=$("Stemulate Setup 0.1.8");
     window.releasedWhenClosed=false;window.delegate=controller;
     window.center;
     text(26,514,668,34,"Install Stemulate",28,true);
     text(28,472,664,38,"Local audio transcription · Apple Silicon Mac\nInstall for this account without changing your existing music projects.",13,false,$.NSColor.secondaryLabelColor);
     text(28,439,116,22,"Setup mode",13,true);
     select=$.NSPopUpButton.alloc.initWithFramePullsDown($.NSMakeRect(145,433,548,30),false);
-    if(eligible)select.addItemWithTitle("Quick offline update from 0.1.6");
+    if(eligible)select.addItemWithTitle("Quick offline update from 0.1.7");
     select.addItemWithTitle("Full install / repair (dependencies and AI models)");
     select.target=controller;select.action="modeChanged:";window.contentView.addSubview(select);
     text(28,408,664,20,"Destination: ~/Applications/Stemulate.app",12,false,$.NSColor.secondaryLabelColor);

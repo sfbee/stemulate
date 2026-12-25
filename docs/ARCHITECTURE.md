@@ -99,3 +99,11 @@ before updating the release pointer. The GUI does not force-kill a transaction.
 On macOS the pinned PyTorch 2.5.1 stack now defaults to CPU in Auto mode
 when MPS is available, due to the reported Metal conv1d limit. Explicit MPS
 can still use the existing failure-to-CPU path.
+
+## Visual identity (v0.1.8)
+
+`appearance.py` owns the Qt palette, semantic instrument colors and stylesheet.
+The packaged PNG is used by Qt; the macOS ICNS is generated from the same
+artwork by `packaging/macos-gui/make_icon.py` and installed into both application
+bundles. Pillow is needed only to regenerate the artwork, not to run Stemulate.
+Appearance is an independent QSettings preference and does not affect inference.

@@ -5,9 +5,9 @@ ROOT="$HOME/Library/Application Support/Stemulate"
 if [[ ! -f "$ROOT/current-release" ]]; then ROOT="$HOME/Library/Application Support/StemScribe"; fi
 APP="$HOME/Applications/Stemulate.app"
 LOG_DIR="$HOME/Library/Logs/Stemulate"
-WHEEL=stemulate-0.1.7-py3-none-any.whl
+WHEEL=stemulate-0.1.8-py3-none-any.whl
 EXPECTED="@CURRENT_SHA256@"
-OLD_WHEEL=stemulate-0.1.6-py3-none-any.whl
+OLD_WHEEL=stemulate-0.1.7-py3-none-any.whl
 OLD_EXPECTED="@PREVIOUS_SHA256@"
 mkdir -p "$LOG_DIR"
 LOG="$LOG_DIR/update-$(date +%Y%m%d-%H%M%S)-$$.log"
@@ -61,11 +61,12 @@ if [[ -e "$APP" || -L "$APP" ]]; then
   [[ ! -L "$APP" ]] || { echo "A different shortcut occupies $APP."; exit 1; }
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null || true)" == org.stemulate.local ]] || { echo "A different app occupies $APP."; exit 1; }
 fi
- "$PYTHON" -c 'from importlib.metadata import version; assert version("stemulate")=="0.1.6", "Update requires Stemulate 0.1.6; use the full installer otherwise."'
+ "$PYTHON" -c 'from importlib.metadata import version; assert version("stemulate")=="0.1.7", "Update requires Stemulate 0.1.7; use the full installer otherwise."'
 mkdir -p "$HOME/Applications"
 APP_STAGE="$(/usr/bin/mktemp -d "$HOME/Applications/.stemulate-update.XXXXXXXX")"
 STAGED="$APP_STAGE/Stemulate.app"
-mkdir -p "$STAGED/Contents/MacOS"
+mkdir -p "$STAGED/Contents/MacOS" "$STAGED/Contents/Resources"
+cp "$HERE/setup.icns" "$STAGED/Contents/Resources/Stemulate.icns"
 cat > "$STAGED/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -76,8 +77,9 @@ cat > "$STAGED/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>Stemulate</string>
   <key>CFBundleDisplayName</key><string>Stemulate</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.7</string>
-  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleShortVersionString</key><string>0.1.8</string>
+  <key>CFBundleVersion</key><string>9</string>
+  <key>CFBundleIconFile</key><string>Stemulate.icns</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
@@ -115,10 +117,10 @@ chmod 755 "$STAGED/Contents/MacOS/Stemulate"
 /usr/bin/codesign --force --sign - "$STAGED"
 /usr/bin/codesign --verify "$STAGED"
 
-echo "Installing Stemulate 0.1.7 without downloading dependencies or models..."
+echo "Installing Stemulate 0.1.8 without downloading dependencies or models..."
 PACKAGE_CHANGED=1
 "$PYTHON" -m pip install --no-index --no-deps --force-reinstall "./$WHEEL"
-"$PYTHON" -c 'from importlib.metadata import version; import stemulate.gui,stemulate.batch,stemulate.preloader,stemulate.album; assert version("stemulate")=="0.1.7"; print("Verified Stemulate", version("stemulate"))'
+"$PYTHON" -c 'from importlib.metadata import version; import stemulate.gui,stemulate.batch,stemulate.preloader,stemulate.album; assert version("stemulate")=="0.1.8"; print("Verified Stemulate", version("stemulate"))'
 if [[ -d "$APP" ]]; then mv "$APP" "$APP_STAGE/previous.app"; fi
 SWAPPED=1
 mv "$STAGED" "$APP"
