@@ -186,4 +186,3 @@ new caches use .stemulate-cache. The manifest schema and cache key are unchanged
   available if you explicitly select the old output folder.
 - CLI: `stemulate-cli transcribe "/path/to/wav folder" --batch --output ~/Stemulate --device cpu`.
   The command returns nonzero if any file fails; successful projects remain.
-

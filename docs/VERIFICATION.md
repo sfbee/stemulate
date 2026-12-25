@@ -61,3 +61,8 @@ silent-WAV jobs with pre-seeded separation cache and one simulated invalid
 file, verifies separate MIDI outputs, selected project details, hyperlink
 targets with spaces/ampersands, and intercepts the OS URL-open call.
 Native Finder opening and actual Apple Silicon separation remain untested.
+
+The full installer passed simulated fresh-install, upgrade, checksum and
+rollback checks. The offline updater passed simulated install/verify
+rollback and both legacy and current installation root checks; the actual
+0.1.3 to 0.1.4 wheel upgrade succeeded in the Linux test environment.
