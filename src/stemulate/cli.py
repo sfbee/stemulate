@@ -41,6 +41,13 @@ def main(argv=None):
     p.add_argument("--groovee-dir", type=Path)
     p.add_argument("--instruments", nargs="+", choices=STEMS, default=STEMS)
     p.add_argument("--no-cache", dest="reuse_cache", action="store_false")
+    s = subs.add_parser("sections", help="Experimentally export aligned section clips from existing stems")
+    s.add_argument("project", type=Path, help="Completed project or aligned named PCM WAV stem folder")
+    s.add_argument("--output", type=Path, help="New output directory (default: PROJECT/section-clips)")
+    s.add_argument("--bpm", type=float, help="Constant tempo (default: project manifest)")
+    mode = s.add_mutually_exclusive_group()
+    mode.add_argument("--markers", type=Path, help="JSON list of named section start bars or seconds")
+    mode.add_argument("--bars-per-clip", type=int, help="Use fixed-length clips instead of energy contrast detection")
     g = subs.add_parser("groovee-copy")
     g.add_argument("project", type=Path)
     g.add_argument("target", type=Path)
@@ -62,6 +69,10 @@ def main(argv=None):
                 result = run_batch(cfg, files)
                 return 1 if result.failed or result.skipped else 0
             transcribe(cfg)
+        elif args.command == "sections":
+            from .sections import export_sections
+            print(export_sections(args.project, output=args.output, bpm=args.bpm,
+                                  markers=args.markers, bars_per_clip=args.bars_per_clip))
         elif args.command == "groovee-copy":
             print(export_groovee(args.project, args.target))
         else:

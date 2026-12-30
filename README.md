@@ -101,6 +101,16 @@ Drag `arrangement.mid` into Arrangement View (or individual files onto dedicated
 
 For the optional Ableton MCP bridge, see [integrations](docs/INTEGRATIONS.md). It discovers the actual available tools before any explicit tool call. No Ableton server command names are guessed.
 
+### Experimental song deconstruction
+
+Export synchronized WAV and optional MIDI clips from an existing Stemulate project without rerunning models:
+
+```bash
+stemulate-cli sections "/path/to/completed-project"
+```
+
+Supports automatic energy-based section candidates, fixed-length bar loops and editable named markers. See [Song Deconstruction](docs/SONG_DECONSTRUCTION.md) for examples, the scene manifest and manual Ableton import.
+
 ### Groovee and Roland V-Drums
 
 Supply an existing Groovee import/reference folder in the UI or pass `--groovee-dir` to export a uniquely named copy of the drum MIDI. Existing copies are not overwritten. This is a filesystem adapter, not a verified Groovee API integration.
@@ -122,7 +132,8 @@ See [integrations](docs/INTEGRATIONS.md) for drum-map JSON and the external mode
 | Groovee file copy | Implemented; test passes |
 | Ableton manual MIDI import | Implemented as standard MIDI export; Live not tested |
 | Ableton MCP stdio discovery/call | Optional generic CLI adapter; live server not tested |
-| Tempo/key/section recognition, multi-guitar identification, Guitar Pro/MusicXML export, embedded playback, app bundle | Not implemented |
+| Synchronized song-section WAV/MIDI export | Experimental CLI; energy/constant-grid candidates and manual markers; Live not tested |
+| Automatic beat/tempo/key and semantic section recognition, multi-guitar identification, Guitar Pro/MusicXML export, embedded playback | Not implemented |
 
 The six-source model is upstream experimental; piano and isolated guitar may be poor. Basic Pitch is instrument-agnostic: profiles tailor detection thresholds/ranges but are not separately trained models. Distortion, layered chords, bleed, transients, unusual tunings and polyphonic drums are difficult. Tabs approximate fingering; validate by ear. No claims of note accuracy on real songs have been made.
 
