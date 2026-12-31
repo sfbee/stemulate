@@ -1,5 +1,7 @@
 """Content-addressed, local-only cache for complete Demucs stem sets."""
 import hashlib
+from dataclasses import asdict
+from .separation import DEFAULT
 import json
 from pathlib import Path
 import shutil
@@ -23,8 +25,11 @@ def signature(path):
     st = path.stat()
     return (st.st_size, st.st_mtime_ns, st.st_ino)
 
-def key_for(path, model):
-    return hashlib.sha256(f"{CACHE_VERSION}:{model}:{hash_file(path)}".encode()).hexdigest()
+def key_for(path, model, settings=DEFAULT):
+    identity = f"{CACHE_VERSION}:{model}:{hash_file(path)}"
+    if settings != DEFAULT:
+        identity += ":" + json.dumps(asdict(settings), sort_keys=True)
+    return hashlib.sha256(identity.encode()).hexdigest()
 
 def read_cache(root, key, model, log):
     entry = root / key
@@ -70,14 +75,14 @@ def read_cache(root, key, model, log):
                 log(f"Could not quarantine cache; fresh transcription continues: {move_error}")
         return None
 
-def write_cache(root, key, model, stems, device, log):
+def write_cache(root, key, model, stems, device, log, *, staging=None):
     if set(stems) != expected_stems(model):
         return
     try:
         root.mkdir(parents=True, exist_ok=True)
         if (root/key).exists():
             return
-        with tempfile.TemporaryDirectory(prefix=".pending-", dir=root) as folder:
+        with tempfile.TemporaryDirectory(prefix=".pending-", dir=staging or root) as folder:
             stage = Path(folder)/"entry"
             stage.mkdir()
             hashes = {}

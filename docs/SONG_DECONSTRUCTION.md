@@ -5,6 +5,17 @@ you already generated. No additional models, separation, transcription, DAW
 connection, or modified source files are required. Existing model-derived notes
 are only edited/sliced; no missing musical material is reconstructed.
 
+## Select regions on a waveform
+
+In **Deconstruct song**, choose a completed audio project or a folder of aligned PCM WAV stems. Select **Split by → Waveform selections**, then **Edit selections…**. The editor displays each stem on a common timeline. Use the zoom slider and horizontal scroll bar to inspect a smaller interval.
+
+1. Drag across a time range. Refine its boundaries using **Start** and **End** in seconds.
+2. Name the section and check the instruments to include. Click **Add selection**.
+3. Select a row to make changes and click **Update selected**, or remove the row. Ranges can leave gaps but must not overlap.
+4. Click **OK**, choose an output folder and export clips or an Ableton Live Set. Unchecked parts leave empty clip slots. Audio is sliced at the nearest sample. MIDI clips use the original note timing within each range.
+
+The exported `markers.json` includes each range's start, end and instrument list. Select **Markers file** to reuse it. MIDI-only projects have no audio waveform. Use the markers or bar options for those projects.
+
 ## Run it
 
 From a source checkout with Stemulate's normal core dependencies installed:

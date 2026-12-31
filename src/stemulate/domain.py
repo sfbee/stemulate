@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
+from .separation import DEFAULT, Separation
+from .model_catalog import CATALOG
 
 AUDIO_EXTS = {".wav", ".mp3", ".flac", ".aiff", ".aif", ".m4a", ".ogg", ".aac"}
 
@@ -8,6 +10,8 @@ def is_appledouble(path: Path) -> bool:
     """macOS AppleDouble sidecar names are metadata, not source audio."""
     return path.name.startswith("._")
 
+MP3_BITRATES = (64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+DEVICES = ("auto", "cpu", "mps", "cuda")
 STEMS = ("drums", "bass", "guitar", "piano", "vocals", "other")
 PROGRAMS = {"bass": 33, "guitar": 27, "piano": 0, "vocals": 53, "other": 0}
 GUITAR = (40, 45, 50, 55, 59, 64)
@@ -44,12 +48,31 @@ class Config:
     reuse_cache: bool = True
     stem_format: str = "both"
     auto_bpm: bool = False
+    auto_guitar: bool = False
+    auto_bass: bool = False
+    auto_instruments: bool = False
     limit_playable_range: bool = False
     pitch_sensitivity: str = "standard"
     single_note_bass: bool = True
     split_sections: bool = False
+    replace_project: Path | None = None
+
+    separation: Separation = DEFAULT
+    audio_format: str = "wav"
+    mp3_bitrate: int = 320
+    gpu_limit: int = 0
 
     def validate(self):
+        self.separation.validate()
+        if self.audio_format not in ("wav", "mp3") or self.mp3_bitrate not in MP3_BITRATES:
+            raise ValueError("Choose WAV or MP3 with a supported bitrate.")
+        if type(self.gpu_limit) is not int or not (self.gpu_limit == 0 or 10 <= self.gpu_limit <= 100):
+            raise ValueError("Choose automatic GPU memory or a limit from 10 to 100 percent.")
+        if self.replace_project is not None:
+            if self.replace_project.parent.resolve() != self.output.resolve():
+                raise ValueError("The replacement project must be inside the output library.")
+            if self.source.resolve().is_relative_to(self.replace_project.resolve()):
+                raise ValueError("Choose a different destination to preserve the source project.")
         if self.pitch_sensitivity not in ("low", "standard", "high"):
             raise ValueError("Choose low, standard or high pitch sensitivity.")
         if self.stem_format not in ("wav", "midi", "both"):
@@ -66,9 +89,9 @@ class Config:
             raise ValueError("Input must be a regular file or directory.")
         if not 20 <= self.bpm <= 300:
             raise ValueError("BPM must be between 20 and 300.")
-        if self.device not in ("auto", "cpu", "mps") or self.pitch_runtime not in ("auto", "cpu"):
+        if self.device not in DEVICES or self.pitch_runtime not in ("auto", "cpu"):
             raise ValueError("Unknown device or pitch runtime.")
-        if self.separator not in ("htdemucs", "htdemucs_6s"):
+        if self.separator not in CATALOG:
             raise ValueError("Unknown separation model.")
         if not 1 <= self.max_fret <= 36:
             raise ValueError("Maximum fret must be 1–36.")

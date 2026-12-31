@@ -26,6 +26,8 @@ class JobControl:
         self._condition=threading.Condition()
         self._paused=False
         self._child=None
+        self._gate=None
+        self.cancelled=False
 
     @property
     def paused(self):
@@ -41,6 +43,8 @@ class JobControl:
         with self._condition:
             while self._paused:
                 self._condition.wait()
+            if self.cancelled:
+                raise InterruptedError("Transcription cancelled")
             child=subprocess.Popen(command,start_new_session=self.supported,**kwargs)
             self._child=child
             return child
@@ -53,6 +57,29 @@ class JobControl:
             except ProcessLookupError:
                 # Job finished between the poll and signal.
                 pass
+
+    def set_publication_gate(self, gate):
+        with self._condition:
+            if self.cancelled:
+                raise InterruptedError("Transcription cancelled")
+            self._gate = gate
+
+    def cancel(self):
+        """Claim the publication gate before stopping the entire job, including paused children."""
+        with self._condition:
+            if self._gate is not None:
+                try:
+                    self._gate.unlink()
+                except FileNotFoundError:
+                    return False
+            self.cancelled = True
+            self._paused = False
+            self._condition.notify_all()
+            if self.supported:
+                self._signal(signal.SIGKILL)
+            elif self._child is not None:
+                self._child.kill()
+            return True
 
     def pause(self):
         if not self.supported:
@@ -73,6 +100,7 @@ class JobControl:
         with self._condition:
             if self._child is child:
                 self._child=None
+                self._gate=None
 
 def run_child(module, args, log, *, label, env=None, control=None):
     command = [sys.executable, "-u", "-X", "faulthandler", "-m", module, *map(str, args)]

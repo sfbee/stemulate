@@ -203,7 +203,8 @@ def _session(root, folder, published_folder, arrangement, midi):
             for row, section in enumerate(sections):
                 slot = deepcopy(blank)
                 slot.set("Id", str(row))
-                if slots is main_slots and (not midi or "midi" in section["clips"].get(instrument, {})):
+                kind = "midi" if midi else "audio"
+                if slots is main_slots and kind in section["clips"].get(instrument, {}):
                     clip = _clip(folder, published_folder, section, instrument, rate, color,
                                  scene.find("FollowAction"), midi)
                     if midi and key:
@@ -224,6 +225,12 @@ def export_project_set(project, *, midi=False, template=None):
     manifest = json.loads((project / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("split_sections"):
         return export_ableton_set(project / "section-clips", midi=midi, template=template)
+    if not midi and manifest.get("audio_format") == "mp3":
+        from .sections import export_sections, next_section_folder
+        folder = export_sections(project, output=next_section_folder(project),
+                                 instruments=list(manifest["tracks"]), bars_per_clip=10**9,
+                                 live_template=template or default_live_template())
+        return folder / "Stemulate.als"
     bpm = manifest["bpm"]
     beats_per_second = 1_000_000 / round(60_000_000 / bpm)
     clips = {}

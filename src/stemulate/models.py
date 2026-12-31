@@ -38,8 +38,16 @@ def run(args):
 def normalize(path, destination, mono=False, rate=44100):
     if not shutil.which("ffmpeg"):
         raise RuntimeError("FFmpeg not found. Install it and make sure it is on PATH.")
-    run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i", path,
-         "-vn", "-ac", "1" if mono else "2", "-ar", str(rate), "-c:a", "pcm_s16le", destination])
+    args = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i", path,
+            "-vn", "-ac", "1" if mono else "2"]
+    if rate is not None:
+        args.extend(["-ar", str(rate)])
+    run([*args, "-c:a", "pcm_s16le", destination])
+
+def encode_mp3(source, destination, bitrate):
+    run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i", source,
+         "-vn", "-c:a", "libmp3lame", "-b:a", f"{bitrate}k", destination])
+
 
 def separate(path, stage, config, log):
     require("demucs", "models")
@@ -47,7 +55,13 @@ def separate(path, stage, config, log):
     from .process import run_child, ChildFailure
     import torch
     mps = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
-    device = "mps" if config.device == "mps" or (config.device == "auto" and mps) else "cpu"
+    cuda = bool(getattr(torch, "cuda", None) and torch.cuda.is_available())
+    device = config.device
+    if device == "auto":
+        device = "cuda" if cuda else "mps" if mps else "cpu"
+    if (device == "mps" and not mps) or (device == "cuda" and not cuda):
+        log(f"{device.upper()} unavailable; using CPU.")
+        device = "cpu"
     # The pinned PyTorch 2.5.1 MPS convolution implementation can reject
     # Demucs tensors even when PYTORCH_ENABLE_MPS_FALLBACK=1. Avoid a known
     # failed full separation attempt in Auto; explicit MPS remains opt-in.
@@ -56,20 +70,33 @@ def separate(path, stage, config, log):
         device = "cpu"
         log("Automatic device: using CPU for pinned PyTorch 2.5.1/Demucs on macOS; MPS convolution compatibility issue. Select MPS explicitly to experiment.")
 
+    from .model_catalog import BUILTIN, status
+    if config.separator not in BUILTIN and status(config.separator) != "Installed":
+        raise ValueError(f"{config.separator} is not installed. Download it in Settings → Models.")
     mix = stage / "mix.wav"
-    normalize(path, mix)
+    from .separation import prepare_mix
+    settings = config.separation
+    settings.validate()
+    log(f"Mix preparation: {settings.resampler}, high-pass {settings.highpass_hz} Hz. "
+        f"Demucs: {settings.shifts} shifts, {settings.overlap}% overlap, "
+        f"segment {settings.segment or 'auto'}, peaks {settings.clip_mode}.")
+    prepare_mix(path, mix, settings)
     raw = stage / "separated"
     def call(d):
         log(f"Separating with {config.separator} on {d}; first run may fetch model weights.")
-        run_child("demucs.separate", ["-n", config.separator, "-d", d, "-o", raw, mix], log,
-                  label=f"Demucs {d}", env=os.environ.copy())
+        args = ["-n", config.separator, "-d", d, "-o", raw, *settings.demucs_args(), mix]
+        module = "demucs.separate"
+        if d != "cpu" and config.gpu_limit:
+            module = "stemulate.gpu_worker"
+            args = [d, config.gpu_limit, *args]
+        run_child(module, args, log, label=f"Demucs {d}", env=os.environ.copy())
     try:
         call(device)
     except ChildFailure as exc:
-        if device != "mps":
+        if device == "cpu":
             raise
-        log(f"MPS failure details: {exc}")
-        log("MPS separation failed; retrying on CPU.")
+        log(f"{device.upper()} failure details: {exc}")
+        log(f"{device.upper()} separation failed; retrying on CPU.")
         shutil.rmtree(raw, ignore_errors=True)
         device = "cpu"
         call(device)
@@ -140,66 +167,81 @@ def drum_mapping(path):
         mapping.update(custom)
     return mapping
 
-def single_note_bass(notes, data, rate):
-    """Resolve overlapping bass detections using their harmonic support in the WAV."""
-    if not notes or len(data) == 0:
+def single_note_bass(notes, data, rate, low=24, high=76):
+    """Track the bass fundamental across short gaps in the detected notes."""
+    if not notes or not len(data):
         return []
-    hop = max(1, round(rate * .025))
-    size = round(rate * .12)
-    fft_size = 1 << (size * 2 - 1).bit_length()
+    hop = max(1, round(rate * .02))
+    size = round(rate * .16)
+    fft_size = 1 << (2 * size - 1).bit_length()
     frames = np.lib.stride_tricks.sliding_window_view(np.pad(data, size // 2), size)[::hop]
-    pitches = sorted({n.pitch for n in notes})
-    columns = {pitch: i for i, pitch in enumerate(pitches)}
-    frequencies = 440 * 2 ** ((np.array(pitches) - 69) / 12)
-    bins = np.rint(frequencies[:, None] * np.arange(1, 7) * fft_size / rate).astype(int)
+    pitches = np.arange(low, high + 1)
+    hz = 440 * 2 ** ((pitches - 69) / 12)
+    bins = np.rint(hz[:, None] * np.arange(1, 7) * fft_size / rate).astype(int)
     bins = np.minimum(bins, fft_size // 2)
-    weights = np.array([1, .95, .85, .7, .55, .4])
+    weights = np.array([1., 1., .95, .8, .7, .6])
     scores = np.empty((len(frames), len(pitches)))
     window = np.hanning(size)
     for start in range(0, len(frames), 128):
         spectrum = np.abs(np.fft.rfft(frames[start:start+128] * window, n=fft_size))
         scores[start:start+len(spectrum)] = spectrum[:, bins] @ weights
+    scores /= np.maximum(scores.max(axis=1, keepdims=True), 1e-8)
 
-    # Only consider pitches Basic Pitch detected in each window.
+    # Measure silence on short, unsmeared blocks. Only bridge brief gaps
+    # between detections, and never extend past the last detected release.
     step = hop / rate
-    choices = np.full(len(frames), -1, dtype=int)
-    best = np.full(len(frames), -1.0)
-    for index, note in enumerate(notes):
-        start = round(note.start / step)
-        end = max(start + 1, round(note.end / step))
-        part = slice(start, end)
-        strength = scores[part, columns[note.pitch]] * (1 + note.velocity / 256)
-        better = strength > best[part]
-        best[part][better] = strength[better]
-        choices[part][better] = index
+    blocks = np.pad(data, (0, hop * len(frames) - len(data))).reshape(-1, hop)
+    energy = np.sqrt(np.mean(blocks**2, axis=1))
+    active = energy > max(np.max(energy) * .025, .0001)
+    support = np.zeros(len(frames), dtype=bool)
+    for note in notes:
+        support[round(note.start / step):round(note.end / step)] = True
+    active &= np.convolve(support, np.ones(9), mode="full")[4:4+len(frames)] > 0
 
+    # Find the best continuous pitch path. Penalize transitions, especially
+    # octave jumps caused by a strong second harmonic.
+    cost = .9 + .04 * np.abs(pitches[:, None] - pitches)
+    np.fill_diagonal(cost, 0)
+    best = np.zeros(len(pitches))
+    back = np.empty(scores.shape, dtype=np.int16)
+    for i, row in enumerate(scores):
+        values = best[:, None] - cost
+        back[i] = np.argmax(values, axis=0)
+        best = np.max(values, axis=0) + row
+        best -= best.max()
+    chosen = np.empty(len(frames), dtype=int)
+    column = int(np.argmax(best))
+    for i in range(len(frames) - 1, -1, -1):
+        chosen[i] = pitches[column] if active[i] else -1
+        column = back[i, column]
+
+    # Preserve distinct same-pitch attacks, but avoid retriggering on each
+    # harmonic change. Use the original detected velocities for playback.
+    attacks = {}
+    width = max(1, round(.025 * rate))
+    for note in notes:
+        onset = round(note.start * rate)
+        before = data[max(0, onset-width):onset]
+        after = data[onset:onset+width]
+        if np.linalg.norm(after) > 1.4 * np.linalg.norm(before):
+            attacks[round(note.start / step)] = note.start
+    changes = set(np.flatnonzero(np.diff(chosen)) + 1)
+    changes.update(i for i in attacks if 0 < i < len(chosen))
+    boundaries = [0, *sorted(changes), len(chosen)]
     result = []
-    changes = np.flatnonzero(np.diff(choices)) + 1
-    for start, end in zip(np.r_[0, changes], np.r_[changes, len(choices)]):
-        index = choices[start]
-        if index < 0:
+    for start, end in zip(boundaries, boundaries[1:]):
+        pitch = int(chosen[start])
+        if pitch < 0:
             continue
-        note = notes[index]
-        a = note.start if start == round(note.start / step) else start * step
-        b = note.end if end == round(note.end / step) else end * step
-        if result:
-            a = max(a, result[-1].end)
-        if b - a < .06:
+        a = attacks.get(start, start * step)
+        b = min(attacks.get(end, end * step), len(data) / rate)
+        overlaps = [n for n in notes if n.start < b and n.end > a]
+        if not overlaps:
             continue
-        # A new pluck can have the same pitch. Preserve a repeat with a
-        # clear attack rather than tying all adjacent notes together.
-        if result and result[-1].pitch == note.pitch and a - result[-1].end < .045:
-            onset = round(a * rate)
-            width = max(1, round(.025 * rate))
-            before = data[max(0, onset-width):onset]
-            after = data[onset:onset+width]
-            if np.linalg.norm(after) > 1.4 * np.linalg.norm(before):
-                result.append(Note(a, b, note.pitch, note.velocity))
-                continue
-            last = result[-1]
-            result[-1] = Note(last.start, b, last.pitch, max(last.velocity, note.velocity))
-        else:
-            result.append(Note(a, b, note.pitch, note.velocity))
+        a = max(a, min(n.start for n in overlaps))
+        b = min(b, max(n.end for n in overlaps))
+        if b - a >= .06:
+            result.append(Note(a, b, pitch, max(n.velocity for n in overlaps)))
     return result
 
 

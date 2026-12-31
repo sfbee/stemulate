@@ -10,6 +10,7 @@ from unittest.mock import patch
 import wave
 from stemulate.domain import Config, STEMS
 from stemulate.pipeline import transcribe
+from stemulate.separation import PRESETS, Separation
 from stemulate import models, cache
 from stemulate.process import ChildFailure
 from stemulate.progress import Progress, encode, decode, quiet_info
@@ -21,6 +22,37 @@ def silent(path, frames=2000):
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg unavailable")
 class ReuseTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg unavailable")
+    def test_mp3_export_preserves_pcm_section_clips(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "input"
+            source.mkdir()
+            silent(source / "bass.wav", 22050)
+            project = transcribe(Config(source, root / "out", stem_format="wav", audio_format="mp3",
+                                        mp3_bitrate=192, split_sections=True), lambda _: None)
+            manifest = json.loads((project / "manifest.json").read_text())
+            self.assertEqual(manifest["mp3_bitrate"], 192)
+            self.assertEqual(manifest["tracks"]["bass"]["stem"], "stems/bass.mp3")
+            self.assertTrue((project / "stems/bass.mp3").is_file())
+            self.assertFalse((project / "stems/bass.wav").exists())
+            clip, = (project / "section-clips").rglob("bass.wav")
+            with wave.open(str(clip)) as wav:
+                self.assertEqual(wav.getnframes(), 44100)
+
+    def test_separation_settings_invalidate_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            song = Path(folder) / "mix.wav"
+            silent(song)
+            default = cache.key_for(song, "htdemucs")
+            self.assertEqual(default, cache.key_for(song, "htdemucs", Separation()))
+            for settings in PRESETS.values():
+                settings.validate()
+            for settings in (PRESETS["Metal"], Separation(highpass_hz=20), Separation(overlap=40)):
+                self.assertNotEqual(default, cache.key_for(song, "htdemucs", settings))
+            with self.assertRaises(ValueError):
+                Separation(segment=8).validate()
+
     def test_cache_selection_reuse_and_change(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d); song = root/"song.wav"; silent(song)
@@ -81,11 +113,12 @@ class FallbackTests(unittest.TestCase):
     def test_mps_fallback_and_log(self, run_child, normalize, require):
         fake_torch = types.SimpleNamespace(backends=types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda:True)))
         with tempfile.TemporaryDirectory() as d, patch.dict(sys.modules,{"torch": fake_torch}), patch.dict(os.environ,{},clear=True):
-            root=Path(d); cfg=Config(root/"song.wav",root/"output")
+            root=Path(d); cfg=Config(root/"song.wav",root/"output", separation=Separation(shifts=3, overlap=50, segment=5, clip_mode="clamp"))
             calls=[]; log=[]
             def backend(module,args,logger,*,label,env):
                 device=args[args.index("-d")+1];calls.append(device)
                 self.assertEqual(env["PYTORCH_ENABLE_MPS_FALLBACK"],"1")
+                self.assertEqual(args[6:-1], ["--shifts", 3, "--overlap", .5, "--clip-mode", "clamp", "--segment", 5])
                 if device=="mps":
                     raise ChildFailure(label,1,["mock native operator unsupported"])
                 target=Path(args[args.index("-o")+1])/cfg.separator/"mix";target.mkdir(parents=True)

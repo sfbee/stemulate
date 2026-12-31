@@ -20,6 +20,7 @@ class IsolationTests(unittest.TestCase):
         notes = owned_events(events,40,80,30,90,10)
         self.assertEqual(len(notes),1)
         self.assertAlmostEqual(notes[0].start,4.2)
+    @unittest.skipUnless(os.name == "posix", "POSIX signal exit codes")
     def test_native_signal_contained(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder,"fault_module.py").write_text("import os,signal\nprint('native before crash',flush=True)\nos.kill(os.getpid(),signal.SIGTERM)\n")

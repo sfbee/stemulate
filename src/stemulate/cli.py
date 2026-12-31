@@ -6,7 +6,8 @@ import shutil
 import sys
 from .compat import default_output
 from .batch import discover_wavs, run_batch
-from .domain import Config, GUITAR, BASS, STEMS
+from .domain import Config, GUITAR, BASS, STEMS, DEVICES, MP3_BITRATES
+from .model_catalog import CATALOG
 from .pipeline import transcribe, export_groovee
 from .tunings import parse_tuning
 
@@ -27,8 +28,11 @@ def main(argv=None):
     p.add_argument("--bpm", type=float, default=120)
     p.add_argument("--auto-bpm", action="store_true", help="Detect tempo per song, using --bpm as fallback")
     p.add_argument("--split-sections", action="store_true", help="Also export aligned song sections")
-    p.add_argument("--device", choices=["auto", "cpu", "mps"], default="auto")
-    p.add_argument("--separator", choices=["htdemucs_6s", "htdemucs"], default="htdemucs_6s")
+    p.add_argument("--audio-format", choices=["wav", "mp3"], default="wav")
+    p.add_argument("--mp3-bitrate", type=int, choices=MP3_BITRATES, default=320)
+    p.add_argument("--gpu-limit", type=int, default=0, help="GPU memory percentage, 0 for automatic")
+    p.add_argument("--device", choices=DEVICES, default="auto")
+    p.add_argument("--separator", choices=CATALOG, default="htdemucs_6s")
     p.add_argument("--pitch-runtime", choices=["auto", "cpu"], default="cpu")
     p.add_argument("--guitar", type=lambda value: parse_tuning(value, "guitar"), default=GUITAR,
                    help="Open strings low to high, e.g. D2,A2,D3,G3,B3,E4 or 38,45,50,55,59,64")

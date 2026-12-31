@@ -1,8 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 
-# Run the checkout with the installed desktop release's models and cache.
+# Both modes use the installed desktop release's models and cache.
 cd "$(dirname "$0")/.."
+if [[ $# -eq 1 && $1 == --test-build ]]; then
+    launcher="$PWD/build/test-build/Stemulate/Contents/MacOS/Stemulate"
+    if [[ ! -x "$launcher" ]]; then
+        echo "Test build unavailable. Run make test-build from the repository root first." >&2
+        exit 1
+    fi
+    exec "$launcher"
+elif [[ $# -ne 0 ]]; then
+    echo "Usage: $0 [--test-build]" >&2
+    exit 2
+fi
+
 root="$HOME/Library/Application Support/Stemulate"
 source "$HOME/Applications/Stemulate.app/Contents/Resources/recovery.sh"
 IFS= read -r release < "$root/current-release"

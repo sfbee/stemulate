@@ -11,7 +11,7 @@ license = {text = "MIT"}
 dependencies = ["numpy>=1.24,<2"]
 
 [project.optional-dependencies]
-desktop = ["PySide6>=6.6,<6.9"]
+desktop = ["PySide6>=6.6,<6.9", "tomli>=2; python_version < '3.11'"]
 models = ["demucs==4.0.1", "torch==2.5.1", "torchaudio==2.5.1", "basic-pitch==0.4.0", "onnxruntime>=1.16,<2", "setuptools>=68,<81"]
 mcp = ["mcp>=1.6,<2"]
 test = ["pytest>=7,<9"]
@@ -20,8 +20,12 @@ test = ["pytest>=7,<9"]
 stemulate = "stemulate.gui:main"
 stemulate-cli = "stemulate.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["stemulate", "stemulate.help_docs", "stemulate.help_root"]
+package-dir = {"" = "src", "stemulate.help_docs" = "docs", "stemulate.help_root" = "."}
+include-package-data = false
 
 [tool.setuptools.package-data]
 stemulate = ["assets/*.png"]
+"stemulate.help_docs" = ["*.md", "walkthrough/*.png"]
+"stemulate.help_root" = ["README.md", "CLAUDE.md"]

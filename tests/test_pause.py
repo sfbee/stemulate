@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 import tempfile
 import threading
@@ -15,6 +16,32 @@ def until(predicate, seconds=5):
 
 @unittest.skipUnless(JobControl.supported,"POSIX job control required")
 class PauseTests(unittest.TestCase):
+    def test_cancel_paused_job_and_protect_publication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            gate = Path(folder) / "pending"
+            gate.touch()
+            control = JobControl()
+            control.set_publication_gate(gate)
+            child = control.spawn([sys.executable, "-c", "import time; time.sleep(30)"])
+            try:
+                control.pause()
+                self.assertTrue(control.cancel())
+                self.assertFalse(gate.exists())
+                self.assertFalse(control.paused)
+                self.assertLess(child.wait(timeout=5), 0)
+                with self.assertRaises(InterruptedError):
+                    control.spawn([sys.executable, "-V"])
+            finally:
+                child.kill()
+                child.wait()
+                control.release(child)
+            publishing = JobControl()
+            gate.touch()
+            publishing.set_publication_gate(gate)
+            gate.unlink()
+            self.assertFalse(publishing.cancel())
+            self.assertFalse(publishing.cancelled)
+
     def test_process_and_grandchild_suspend_resume(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d); heartbeat=root/"heartbeat"; stop=root/"stop"

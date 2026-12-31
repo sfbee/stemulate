@@ -14,7 +14,8 @@ HELPER = Path(__file__).resolve().parents[1]/"packaging"/"macos-gui"/"stop-worke
 class ForceWorkerTests(unittest.TestCase):
     def test_paused_orphan_and_children_stopped_unrelated_process_preserved(self):
         with tempfile.TemporaryDirectory() as d:
-            home=Path(d)/"Mac home"; home.mkdir()
+            # macOS can report the physical /private/var path for a /var symlink.
+            home=Path(d).resolve()/"Mac home"; home.mkdir()
             package=Path(d)/"modules"/"stemulate";package.mkdir(parents=True)
             (package/"__init__.py").touch()
             (package/"gui.py").write_text("import time\ntime.sleep(60)\n")
@@ -50,7 +51,10 @@ class ForceWorkerTests(unittest.TestCase):
                 os.killpg(worker.pid,signal.SIGSTOP)
                 listed=subprocess.check_output(["/bin/bash",str(HELPER),"--list"],env=env,text=True)
                 targets={int(line.split()[0]) for line in listed.splitlines()}
-                self.assertEqual(targets,{gui.pid,worker.pid,*children},listed)
+                if targets != {gui.pid,worker.pid,*children}:
+                    pids = ",".join(str(pid) for pid in (gui.pid,worker.pid,*children))
+                    commands = subprocess.check_output(["/bin/ps","-ww","-p",pids,"-o","pid=,command="],text=True)
+                    self.fail(f"Expected all fixture processes. Listed {listed!r}; ps reported {commands!r}")
                 report=subprocess.run(["/bin/bash",str(HELPER)],env=env,text=True,capture_output=True,timeout=30)
                 self.assertEqual(report.returncode,0,report.stdout+report.stderr)
                 self.assertIn("force stopping",report.stdout)

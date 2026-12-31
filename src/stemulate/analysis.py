@@ -55,16 +55,31 @@ def tuning_suggestion(histogram, instrument, strings):
     return lowest, name, pitches
 
 
+def active_instruments(sources):
+    """Reject silent or very faint separated stems, retaining available named inputs."""
+    levels = {}
+    for name, path in sources.items():
+        data, _ = load_mono(path)
+        levels[name] = float(np.sqrt(np.mean(data**2))) if len(data) else 0
+    threshold = max(.0001, max(levels.values(), default=0) * .02)
+    return [name for name, level in levels.items() if level >= threshold]
+
+
+def detect_tuning(data, rate, instrument, strings):
+    low, high = (21, 67) if instrument == "bass" else (30, 88)
+    return tuning_suggestion(pitch_histogram(data, rate, low, high), instrument, strings)
+
+
 def analyze(cfg: Config, mode, *, instrument=None):
     """Analyze one song or a folder of named stems using temporary audio."""
     cfg.validate()
-    if mode not in ("tempo", "pitch", "tuning"):
-        raise ValueError("Choose tempo, pitch or tuning.")
+    if mode not in ("tempo", "pitch", "tuning", "instruments"):
+        raise ValueError("Choose tempo, pitch, tuning or instruments.")
     with tempfile.TemporaryDirectory(prefix="stemulate-analysis-") as temp:
         work = Path(temp)
         if cfg.source.is_dir():
             sources = discover(cfg.source)
-        elif mode == "tuning":
+        elif mode in ("tuning", "instruments"):
             sources, _, _, _ = prepare_stems(cfg, work, lambda _: None, Progress(lambda *_: None))
         else:
             sources = {"mix": cfg.source}
@@ -73,6 +88,15 @@ def analyze(cfg: Config, mode, *, instrument=None):
             wav = work / f"analysis-{name}.wav"
             normalize(sources[name], wav, mono=True, rate=rate)
             return load_mono(wav)
+
+        if mode == "instruments":
+            if cfg.source.is_dir():
+                names = list(sources)
+            else:
+                names = active_instruments(sources)
+            if not names:
+                return "No active instrument stems detected. Choose instruments manually.", {}
+            return "Available stems · " + ", ".join(n.capitalize() for n in names), {"instruments": names}
 
         if mode == "tempo":
             for name in sorted(sources, key=lambda name: name != "drums"):

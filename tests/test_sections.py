@@ -130,7 +130,7 @@ class SectionExport(unittest.TestCase):
             root = ET.parse(stream)
         self.assertEqual(root.find(".//Scene/Name").get("Value"), "Whole song")
         self.assertEqual(len(root.findall(".//AudioClip")), 1)
-        self.assertEqual(root.find(".//FileRef/Path").get("Value"), str((self.root / "stems/bass.wav").resolve()))
+        self.assertEqual(root.find(".//FileRef/Path").get("Value"), (self.root / "stems/bass.wav").resolve().as_posix())
         manifest["split_sections"] = True
         (self.root / "manifest.json").write_text(json.dumps(manifest))
         export_sections(self.root, bars_per_clip=1, instruments=["bass"])
@@ -138,6 +138,27 @@ class SectionExport(unittest.TestCase):
         with gzip.open(split) as stream:
             root = ET.parse(stream)
         self.assertEqual(len(root.findall(".//AudioClip")), 5)
+
+    def test_explicit_ranges_keep_gaps_and_instrument_choices(self):
+        selections = [
+            {"name": "Ending", "start_seconds": 4, "end_seconds": 5, "instruments": ["drums"]},
+            {"name": "Bass", "start_seconds": 1, "end_seconds": 2, "instruments": ["bass"]},
+        ]
+        output = export_sections(self.root, selections=selections)
+        rows = json.loads((output / "arrangement.json").read_text())["sections"]
+        self.assertEqual([row["name"] for row in rows], ["Bass", "Ending"])
+        self.assertEqual([list(row["clips"]) for row in rows], [["bass"], ["drums"]])
+        self.assertEqual(rows[0]["start_frame"], RATE)
+        self.assertEqual(rows[1]["end_frame"], RATE * 5)
+        source = read_wav(self.root / "stems/bass.wav")
+        clip = read_wav(output / rows[0]["clips"]["bass"]["audio"])
+        frame_bytes = source[0].nchannels * source[0].sampwidth
+        self.assertEqual(clip[1], source[1][RATE*frame_bytes:2*RATE*frame_bytes])
+        revised = export_sections(self.root, output=self.root / "revised", markers=output / "markers.json")
+        self.assertEqual(json.loads((revised / "arrangement.json").read_text())["sections"], rows)
+        selections[1]["end_seconds"] = 4.5
+        with self.assertRaises(ValueError):
+            export_sections(self.root, output=self.root / "overlapping", selections=selections)
 
     def test_manual_sample_exact_audio_and_midi(self):
         markers = self.root / "markers.json"
@@ -187,6 +208,19 @@ class SectionExport(unittest.TestCase):
         info = json.loads((target / "arrangement.json").read_text())
         self.assertEqual(info["method"], "fixed-bars")
         self.assertEqual([s["end_frame"] - s["start_frame"] for s in info["sections"]], [2 * BAR, 2 * BAR, 137])
+
+    def test_overwrite_preserves_previous_export_until_success(self):
+        output = export_sections(self.root, bars_per_clip=1)
+        original = (output / "arrangement.json").read_bytes()
+        with self.assertRaises(ValueError):
+            export_sections(self.root, bars_per_clip=0, overwrite=True)
+        self.assertEqual((output / "arrangement.json").read_bytes(), original)
+        export_sections(self.root, bars_per_clip=2, overwrite=True)
+        self.assertNotEqual((output / "arrangement.json").read_bytes(), original)
+        previous, = self.root.glob(".stemulate-previous-*")
+        self.assertEqual((previous / "arrangement.json").read_bytes(), original)
+        with self.assertRaises(ValueError):
+            export_sections(self.root, output=self.root, overwrite=True)
 
     def test_misaligned_input_and_invalid_markers_leave_no_output(self):
         markers = self.root / "bad.json"

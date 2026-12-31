@@ -6,44 +6,73 @@ from pathlib import Path
 from .compat import default_output, migrate_settings, migrate_output_default
 from .batch import discover_wavs, run_batch
 from .album import detect_album, suggested_path
-from .domain import Config, STEMS
+from .domain import Config, STEMS, DEVICES, MP3_BITRATES
+from .model_catalog import selectable_models
 from .tunings import BASS_PRESETS, GUITAR_PRESETS, format_tuning, parse_tuning
 from .progress import decode, quiet_info
 from .job_worker import run_job
+from .output import matching_project
 from .process import JobControl
+from .separation import DEFAULT, Separation
+from dataclasses import asdict
 
 def main(*, on_ready=None):
     try:
         from PySide6.QtCore import QThread, Signal, Qt, QUrl, QSettings, QTimer, QSignalBlocker
-        from PySide6.QtGui import QDesktopServices, QColor, QPixmap
+        from PySide6.QtGui import QDesktopServices, QColor, QPixmap, QAction, QActionGroup, QKeySequence
         from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-            QFormLayout, QGridLayout, QLabel, QLineEdit, QPushButton, QFileDialog, QComboBox, QDoubleSpinBox,
+            QFormLayout, QGridLayout, QLabel, QLineEdit, QPushButton, QButtonGroup, QFileDialog, QComboBox, QDoubleSpinBox,
             QSpinBox, QTextBrowser, QGroupBox, QMessageBox, QProgressBar, QTableWidget,
             QTableWidgetItem, QHeaderView, QAbstractItemView, QCheckBox, QStackedWidget, QSizePolicy,
-            QDialog, QMenu)
+            QDialog, QMenu, QFrame)
         from .sections import export_sections, next_section_folder
         from .preloader import SignalPreloader
+        from .desktop import BusyDialog, PathSettings, TuningPreview
+        from .themes import ThemeEditor, load_themes, system_theme
         from .appearance import ICON_PATH, THEMES, app_icon, apply_theme, colors
     except ImportError:
         print("Install the desktop extra: pip install '.[desktop]'", file=sys.stderr)
         return 1
     import json
     from html import escape
+    def confirm_overwrite(parent, folder):
+        dialog = QMessageBox(parent)
+        dialog.setWindowTitle("Overwrite output folder?")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"Overwrite the existing export at {folder}?")
+        dialog.setInformativeText("Stemulate will keep the previous folder as a hidden recovery copy beside it.")
+        overwrite = dialog.addButton("Overwrite", QMessageBox.ButtonRole.DestructiveRole)
+        new = dialog.addButton("Save as new", QMessageBox.ButtonRole.AcceptRole)
+        cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
+        overwrite.setToolTip("Replace this export and retain a recovery copy.")
+        new.setToolTip("Keep the existing export and create another folder.")
+        cancel.setToolTip("Stop without changing the export.")
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() is overwrite:
+            return True
+        if dialog.clickedButton() is new:
+            return False
+        return None
+
     class TuningRow:
         def __init__(self, instrument, presets, detect):
             self.instrument = instrument
             self.tunings = list(presets.values())
             self.preset = QComboBox()
             self.preset.setAccessibleName(f"{instrument.capitalize()} tuning preset")
+            self.preset.setToolTip(f"Choose a {instrument} tuning or select Custom to edit the strings.")
+            self.preset.addItem("Auto")
             self.preset.addItems(list(presets))
             self.preset.addItem("Custom")
             self.edit = QLineEdit()
             self.edit.setAccessibleName(f"{instrument.capitalize()} musical notes")
-            self.edit.setPlaceholderText("E2 A2 D3 …")
+            self.edit.setPlaceholderText("Auto")
             self.edit.setToolTip("Enter strings low to high. Separate with spaces or commas. C4 = MIDI 60.")
             self.midi = QLineEdit()
             self.midi.setAccessibleName(f"{instrument.capitalize()} MIDI notes")
-            self.midi.setPlaceholderText("40, 45, 50, …")
+            self.midi.setPlaceholderText("Auto")
             self.midi.setToolTip("Enter MIDI numbers from 0 to 127, low to high.")
             self.detect = QPushButton("Detect tuning")
             self.detect.setAccessibleName(f"Detect {instrument} tuning")
@@ -57,11 +86,16 @@ def main(*, on_ready=None):
             self.select_preset(0)
 
         def select_preset(self, index):
-            if index == len(self.tunings):
+            if index == 0:
+                with QSignalBlocker(self.edit), QSignalBlocker(self.midi):
+                    self.edit.clear()
+                    self.midi.clear()
+                self.preset.setCurrentIndex(0)
+            elif index == len(self.tunings) + 1:
                 self.edit.setFocus()
                 self.edit.selectAll()
             else:
-                self.set_pitches(self.tunings[index])
+                self.set_pitches(self.tunings[index-1])
 
         def set_pitches(self, pitches):
             with QSignalBlocker(self.edit):
@@ -76,16 +110,19 @@ def main(*, on_ready=None):
             try:
                 pitches = parse_tuning(text, self.instrument)
             except ValueError:
-                self.preset.setCurrentIndex(len(self.tunings))
+                self.preset.setCurrentIndex(len(self.tunings) + 1)
                 with QSignalBlocker(target):
                     target.clear()
                 return
-            index = self.tunings.index(pitches) if pitches in self.tunings else len(self.tunings)
+            index = self.tunings.index(pitches) + 1 if pitches in self.tunings else len(self.tunings) + 1
             self.preset.setCurrentIndex(index)
             with QSignalBlocker(target):
                 target.setText(format_tuning(pitches) if target is self.edit else ", ".join(map(str, pitches)))
 
         def restore(self, value):
+            if value == "Auto":
+                self.select_preset(0)
+                return
             try:
                 self.set_pitches(parse_tuning(value, self.instrument))
             except ValueError:
@@ -185,6 +222,11 @@ def main(*, on_ready=None):
             layout = QVBoxLayout(self)
             self.table = QTableWidget(len(notes), 5)
             self.table.setHorizontalHeaderLabels(["Start (s)", "Duration (s)", "Note", "MIDI", "Velocity"])
+            self.table.setToolTip("Right-click a note to hear a short pitch reference.")
+            for col, tip in enumerate(("Time from the start of the song.", "Length of the note.",
+                                       "Pitch and octave, with middle C shown as C4.",
+                                       "MIDI pitch number from 0 to 127.", "Estimated attack strength from 1 to 127.")):
+                self.table.horizontalHeaderItem(col).setToolTip(tip)
             self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
             self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -209,6 +251,7 @@ def main(*, on_ready=None):
             self.table.selectRow(index.row())
             menu = QMenu(self)
             play = menu.addAction("Play note")
+            play.setToolTip("Play the selected pitch as a reference tone.")
             if menu.exec(self.table.viewport().mapToGlobal(position)) == play:
                 self.play_note(index.row())
             menu.deleteLater()
@@ -262,13 +305,23 @@ def main(*, on_ready=None):
             self.bpm.setRange(20, 300)
             self.bpm.setDecimals(3)
             self.mode = QComboBox()
-            self.mode.addItems(["Automatic sections", "Fixed bars", "Markers file"])
+            self.mode.addItems(["Automatic sections", "Fixed bars", "Markers file", "Waveform selections"])
+            self.selections = []
+            self.waveform_button = parent.button("Edit selections…", self.edit_waveforms,
+                                                "Drag across the audio to define named ranges and choose their instruments.")
+            self.mode.setToolTip("Split automatically, by bar count, from markers or by waveform selections.")
             self.bars = QSpinBox()
             self.bars.setRange(1, 1024)
             self.bars.setValue(4)
             self.markers = QLineEdit()
+            self.project.setToolTip("Choose a project, named stem folder, or existing section clips.")
+            self.output.setToolTip("Save section clips here or reuse a folder containing arrangement.json.")
+            self.bpm.setToolTip("Set the tempo for the 4/4 section grid.")
+            self.bars.setToolTip("Set the number of bars per clip. The final clip may be shorter.")
+            self.markers.setToolTip("Choose a JSON file with section names and start times or bars.")
             form.addRow("Project or stems", parent.field(self.project, self.choose_project))
             self.key_label = QLabel()
+            self.key_label.setToolTip("Estimated key from the selected project's metadata.")
             tempo_row = QHBoxLayout()
             tempo_row.addWidget(self.bpm)
             tempo_row.addWidget(self.key_label)
@@ -277,10 +330,12 @@ def main(*, on_ready=None):
             form.addRow("Bars per clip", self.bars)
             self.marker_row = parent.field(self.markers, lambda: parent.json_file(self.markers))
             form.addRow("Markers JSON", self.marker_row)
+            form.addRow("Waveform", self.waveform_button)
             form.addRow("Output folder", parent.field(self.output, self.choose_output))
             self.live_format = QComboBox()
             self.live_format.addItem("Audio clips", False)
             self.live_format.addItem("MIDI clips only", True)
+            self.live_format.setToolTip("Choose WAV audio clips or embedded MIDI notes for the Live Set.")
             form.addRow("Ableton Live Set", self.live_format)
             self.live_format.currentIndexChanged.connect(self.update_destination)
             self.destination = QLabel()
@@ -295,13 +350,13 @@ def main(*, on_ready=None):
             self.status.setWordWrap(True)
             layout.addWidget(self.status)
             buttons = QHBoxLayout()
-            self.start = parent.button("Export clips", self.export)
-            self.open_button = parent.button("Open folder", self.open_clips)
+            self.start = parent.button("Export clips", self.export, "Save aligned clips and section markers.")
+            self.open_button = parent.button("Open folder", self.open_clips, "Show the exported clips in your file manager.")
             self.open_button.setEnabled(False)
             buttons.addWidget(self.start)
-            self.live_button = parent.button("Export Ableton Live Set", self.export_live)
+            self.live_button = parent.button("Export Ableton Live Set", self.export_live, "Build a Live Set from new or existing section clips.")
             buttons.addWidget(self.live_button)
-            self.open_set = parent.button("Open Live Set", self.open_live_set)
+            self.open_set = parent.button("Open Live Set", self.open_live_set, "Open the last exported set in Ableton Live.")
             self.open_set.setEnabled(False)
             buttons.addWidget(self.open_set)
             buttons.addWidget(self.open_button)
@@ -311,7 +366,7 @@ def main(*, on_ready=None):
             if parent.project or (parent.source.text() and source.is_dir()):
                 self.project.setText(str(parent.project or source))
             else:
-                self.bpm.setValue(parent.bpm.value())
+                self.bpm.setValue(parent.bpm.value() or parent.fallback_bpm.value())
                 self.status.setText("Choose a project or a folder of named WAV or MIDI stems.")
 
         def choose_project(self):
@@ -323,13 +378,13 @@ def main(*, on_ready=None):
 
         def choose_output(self):
             current = Path(self.output.text().strip()).expanduser()
-            start = current if current.is_dir() else current.parent
+            start = Path(self.parent().base_dir("sections")) if self.parent().preferences.value("paths/sections") else (current if current.is_dir() else current.parent)
             folder = QFileDialog.getExistingDirectory(
                 self, "Choose output location or existing section clips", str(start))
             if folder:
                 path = Path(folder)
                 if not (path / "arrangement.json").is_file():
-                    path = next_section_folder(path)
+                    path = path / "section-clips"
                 self.output.setText(str(path))
 
         def update_destination(self):
@@ -339,7 +394,7 @@ def main(*, on_ready=None):
             if self.live_format.currentData():
                 self.destination.setText("The set uses section MIDI files only. Assign instruments in Live to hear the tracks.")
                 return
-            if self.output.text().strip() and (folder / "arrangement.json").is_file():
+            if self.mode.currentIndex() != 3 and self.output.text().strip() and (folder / "arrangement.json").is_file():
                 self.destination.setText("Live Set export will use the clips and scene names in this folder.")
             else:
                 self.destination.setText("Live Set export creates the clips and set together in a new folder.")
@@ -352,9 +407,11 @@ def main(*, on_ready=None):
                 self.key_label.clear()
 
         def load_project(self, path):
+            self.selections = []
+            self.waveform_button.setText("Edit selections…")
             self.output.clear()
             self.key_label.clear()
-            self.bpm.setValue(self.parent().bpm.value())
+            self.bpm.setValue(self.parent().bpm.value() or self.parent().fallback_bpm.value())
             if not path.strip():
                 return
             folder = Path(path).expanduser()
@@ -375,30 +432,58 @@ def main(*, on_ready=None):
                 pass
             if any((folder / f"{name}.mid").is_file() for name in STEMS):
                 self.live_format.setCurrentIndex(1)
-            self.output.setText(str(next_section_folder(folder)))
+            self.output.setText(str(folder / "section-clips"))
             self.status.setText("Check the tempo. The grid starts at the first downbeat at time zero.")
 
         def change_mode(self, index):
             form = self.settings.layout()
             form.setRowVisible(self.bars, index == 1)
             form.setRowVisible(self.marker_row, index == 2)
+            form.setRowVisible(self.waveform_button, index == 3)
+            self.update_destination()
+
+        def edit_waveforms(self):
+            from .waveform import WaveformEditor
+            if not self.project.text().strip():
+                self.status.setText("Choose a project or named audio stems first.")
+                return
+            folder = Path(self.project.text().strip()).expanduser()
+            editor = WaveformEditor(self, folder, self.selections)
+            if editor.exec():
+                self.selections = editor.ranges
+                self.waveform_button.setText(f"Edit selections… ({len(self.selections)})")
+                self.status.setText("Export the selected ranges as separate clips.")
+            editor.deleteLater()
 
         def export(self, *, live_template=None):
             mode = self.mode.currentIndex()
             if not self.project.text().strip() or not self.output.text().strip():
                 self.status.setText("Choose a project and a new output folder.")
                 return
+            if mode == 3 and not self.selections:
+                self.status.setText("Choose Edit selections… to define the sections.")
+                return
             if mode == 2 and not self.markers.text().strip():
                 self.status.setText("Choose a markers JSON file.")
                 return
             output = Path(self.output.text().strip()).expanduser()
-            if output.is_dir():
-                output = next_section_folder(output.parent if (output / "arrangement.json").is_file() else output)
+            overwrite = False
+            if output.is_dir() and not (output / "arrangement.json").is_file():
+                output = output / "section-clips"
                 self.output.setText(str(output))
+            if output.is_dir():
+                overwrite = confirm_overwrite(self, output)
+                if overwrite is None:
+                    return
+                if not overwrite:
+                    output = next_section_folder(output.parent)
+                    self.output.setText(str(output))
             self.worker.options = dict(
                 project=self.project.text(), output=output, bpm=self.bpm.value(), live_template=live_template,
+                overwrite=overwrite,
                 live_midi=self.live_format.currentData(),
                 bars_per_clip=self.bars.value() if mode == 1 else None,
+                selections=self.selections if mode == 3 else None,
                 markers=Path(self.markers.text()).expanduser() if mode == 2 else None)
             self.start_export("Exporting clips and Ableton Live Set…" if live_template else "Exporting clips…")
 
@@ -415,7 +500,7 @@ def main(*, on_ready=None):
                     self, "Choose Live 12 DefaultLiveSet.als", "", "Live Set (*.als)")
                 if not template:
                     return
-            if (Path(folder).expanduser() / "arrangement.json").is_file():
+            if self.mode.currentIndex() != 3 and (Path(folder).expanduser() / "arrangement.json").is_file():
                 self.worker.options = dict(folder=folder, template=template, midi=self.live_format.currentData())
                 self.start_export("Exporting Ableton Live Set…")
             else:
@@ -428,6 +513,7 @@ def main(*, on_ready=None):
             self.open_button.setEnabled(False)
             self.open_set.setEnabled(False)
             self.status.setText(message)
+            self.busy = BusyDialog(self, message)
             self.worker.start()
 
         def exported(self, output):
@@ -453,6 +539,8 @@ def main(*, on_ready=None):
             self.status.setText(message)
 
         def enable_controls(self):
+            self.busy.accept()
+            self.busy.deleteLater()
             self.settings.setEnabled(True)
             self.start.setEnabled(True)
             self.live_button.setEnabled(True)
@@ -501,42 +589,62 @@ def main(*, on_ready=None):
             header.addWidget(mark)
             brand=QVBoxLayout();brand.setSpacing(1)
             title=QLabel("Stemulate");title.setObjectName("brandTitle");brand.addWidget(title)
-            subtitle=QLabel("Audio → stems → MIDI + guitar / bass tablature");subtitle.setObjectName("brandSubtitle");brand.addWidget(subtitle)
+            subtitle=QLabel("Generate and export audio stems and MIDI tracks from complete recordings you own.")
+            subtitle.setObjectName("brandSubtitle")
+            subtitle.setWordWrap(True)
+            brand.addWidget(subtitle)
             header.addLayout(brand,1)
-            self.deconstruct = self.button("Deconstruct song", self.deconstruct_song)
+            self.deconstruct = self.button("Deconstruct song", self.deconstruct_song, "Split existing stems into sections or export a Live Set.")
             header.addWidget(self.deconstruct)
             self.section_dialog = None
-            self.theme=QComboBox();self.theme.addItems(list(THEMES));self.theme.setAccessibleName("Appearance")
-            self.theme.setToolTip("Choose the Midnight or Daybreak color theme")
-            header.addWidget(QLabel("Appearance"));header.addWidget(self.theme)
+            self.preview = TuningPreview(self)
+            self.theme_errors = load_themes()
+            self.theme = QComboBox(self)
+            self.theme.hide()
+            self.theme.addItems(list(THEMES))
+            self.theme.setCurrentText(system_theme())
+            self.setup_menus()
             layout.addLayout(header)
             panel = QGroupBox("Source & destination")
             form = QFormLayout(panel)
             self.source = QLineEdit()
+            self.source.setToolTip("Enter a local audio file, stem folder or batch folder.")
             row = QHBoxLayout()
             row.addWidget(self.source)
-            row.addWidget(self.button("Audio file…", self.file_source))
-            row.addWidget(self.button("Stem folder…", self.stem_folder))
-            row.addWidget(self.button("WAV batch folder…", self.batch_folder))
-            row.addWidget(self.button("Previous project…", self.previous_project))
+            self.input_menu = QPushButton("Choose input")
+            self.input_menu.setToolTip("Choose a recording, a folder of stems, a batch of songs or a previous project.")
+            menu = QMenu(self.input_menu)
+            menu.addAction("Audio file…", self.file_source)
+            menu.addAction("Stem folder…", self.stem_folder)
+            menu.addAction("WAV batch folder…", self.batch_folder)
+            self.switch_folder = menu.addAction("", lambda: self.batch.toggle())
+            menu.aboutToShow.connect(self.update_folder_action)
+            self.input_menu.setMenu(menu)
+            row.addWidget(self.input_menu)
             form.addRow("Local input", row)
             self.detect_pitch = self.button("Detect Pitch", lambda: self.analyze_input("pitch"))
             self.detect_pitch.setToolTip("Estimate dominant pitch and key before transcribing.")
-            self.batch = QCheckBox("Batch mode — each WAV is a separate song (not stems)")
-            form.addRow("Folder interpretation", self.batch)
-            self.output = QLineEdit(str(default_output()))
+            self.batch = QCheckBox(self)
+            self.batch.hide()
+            self.source.textEdited.connect(lambda: self.batch.setChecked(False))
+            self.source.textChanged.connect(self.update_input_label)
+            self.output = QLineEdit(self.base_dir("output"))
+            self.output.setToolTip("Choose where Stemulate saves completed projects and cached stems.")
             form.addRow("Save projects", self.field(self.output, lambda: self.folder(self.output)))
             self.album_panel = QWidget()
             album_form=QFormLayout(self.album_panel)
             album_form.setContentsMargins(0,0,0,0)
-            self.album_root=QLineEdit(str(default_output()))
+            self.album_root=QLineEdit(self.base_dir("album_root"))
+            self.album_root.setToolTip("Choose the parent folder for artist and album directories.")
             album_form.addRow("Album library root",self.field(self.album_root,lambda:self.folder(self.album_root)))
             names=QHBoxLayout()
             self.album_artist=QLineEdit();self.album_artist.setPlaceholderText("Artist")
             self.album_name=QLineEdit();self.album_name.setPlaceholderText("Album")
+            self.album_artist.setToolTip("Edit the artist name used in the suggested path.")
+            self.album_name.setToolTip("Edit the album name used in the suggested path.")
             self.album_artist.setAccessibleName("Suggested artist");self.album_name.setAccessibleName("Suggested album")
             names.addWidget(self.album_artist);names.addWidget(self.album_name)
-            self.detect_album_button=self.button("Detect again",lambda:self.refresh_album(force=True))
+            self.detect_album_button=self.button("Detect again",lambda:self.refresh_album(force=True), "Read album details from the selected WAV files again.")
             names.addWidget(self.detect_album_button)
             album_form.addRow("Artist / album",names)
             suggestion=QHBoxLayout()
@@ -544,7 +652,7 @@ def main(*, on_ready=None):
             self.album_preview.setTextFormat(Qt.TextFormat.PlainText)
             self.album_preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             suggestion.addWidget(self.album_preview,1)
-            self.apply_album=self.button("Use suggested path",self.use_album_path)
+            self.apply_album=self.button("Use suggested path",self.use_album_path, "Set the project destination to the suggested album folder.")
             self.apply_album.setEnabled(False)
             suggestion.addWidget(self.apply_album)
             album_form.addRow("Suggested destination",suggestion)
@@ -563,21 +671,30 @@ def main(*, on_ready=None):
             self.settings.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
             form = QFormLayout(self.settings)
             self.bpm = QDoubleSpinBox()
-            self.bpm.setRange(20, 300); self.bpm.setValue(120); self.bpm.setSuffix(" BPM")
+            self.bpm.setRange(0, 300); self.bpm.setValue(0); self.bpm.setSuffix(" BPM")
+            self.bpm.setSpecialValueText("Auto")
             self.bpm.setDecimals(2)
+            self.bpm.setToolTip("Auto detects tempo during transcription. Enter 20–300 BPM to override it.")
             self.fallback_bpm = QDoubleSpinBox()
             self.fallback_bpm.setRange(20, 300)
             self.fallback_bpm.setDecimals(2)
             self.fallback_bpm.setValue(120)
             self.fallback_bpm.setSuffix(" BPM")
-            self.auto_bpm = QCheckBox()
-            self.auto_bpm.setToolTip("Uses the fallback tempo in Advanced settings if no clear pulse is found.")
-            self.detect_tempo = self.button("Detect now", lambda: self.analyze_input("tempo"))
+            self.fallback_bpm.setToolTip("Use this tempo when automatic detection finds no clear pulse.")
+            self.detect_tempo = self.button("Detect Tempo", lambda: self.analyze_input("tempo"))
             self.detect_tempo.setAccessibleName("Detect tempo now")
             self.detect_tempo.setToolTip("Estimate BPM from the mix or drum stem.")
-            self.sep = QComboBox(); self.sep.addItems(["htdemucs_6s", "htdemucs"])
-            self.device = QComboBox(); self.device.addItems(["auto", "cpu", "mps"])
+            self.separation = DEFAULT
+            self.audio_format = "wav"
+            self.mp3_bitrate = 320
+            self.gpu_limit = 0
+            self.sep = QComboBox()
+            self.refresh_models()
+            self.device = QComboBox(); self.device.addItems(DEVICES)
             self.runtime = QComboBox(); self.runtime.addItems(["cpu", "auto"])
+            self.sep.setToolTip("htdemucs_6s adds guitar and piano. Download other models under Settings → Models.")
+            self.device.setToolTip("Choose the processor for stem separation. Auto selects a supported device.")
+            self.runtime.setToolTip("Choose the pitch analysis runtime. Both options currently use ONNX on the CPU.")
             self.guitar_tuning = TuningRow("guitar", GUITAR_PRESETS, lambda: self.analyze_input("tuning", "guitar"))
             self.bass_tuning = TuningRow("bass", BASS_PRESETS, lambda: self.analyze_input("tuning", "bass"))
             self.tuning_panel = QWidget()
@@ -588,28 +705,48 @@ def main(*, on_ready=None):
             self.key_label.setAccessibleName("Project pitch")
             grid.addWidget(QLabel("Project pitch"), 0, 0)
             grid.addWidget(self.key_label, 0, 1, 1, 3)
-            grid.addWidget(self.detect_pitch, 0, 4)
+            grid.addWidget(self.detect_pitch, 0, 5)
+            title = QLabel("Tunings")
+            title.setObjectName("tuningsTitle")
+            grid.addWidget(title, 1, 0, 1, 6)
+            line = QFrame()
+            line.setFrameShape(QFrame.Shape.HLine)
+            line.setObjectName("tuningsSeparator")
+            grid.addWidget(line, 2, 0, 1, 6)
+            hint = QLabel("Stemulate estimates tunings by default. Choose a preset or enter the open strings manually.")
+            hint.setObjectName("mutedText")
+            hint.setWordWrap(True)
+            grid.addWidget(hint, 3, 0, 1, 6)
             for col, title in enumerate(("Preset", "Musical notes", "MIDI notes"), 1):
                 label = QLabel(title)
                 label.setObjectName("mutedText")
-                grid.addWidget(label, 1, col)
-            for index, row in enumerate((self.guitar_tuning, self.bass_tuning), 2):
+                grid.addWidget(label, 4, col)
+            for index, row in enumerate((self.guitar_tuning, self.bass_tuning), 5):
                 grid.addWidget(QLabel(f"{row.instrument.capitalize()} tuning"), index, 0)
                 grid.addWidget(row.preset, index, 1)
                 grid.addWidget(row.edit, index, 2)
                 grid.addWidget(row.midi, index, 3)
-                grid.addWidget(row.detect, index, 4)
+                row.play = self.button("▶", lambda tuning=row: self.preview.play(tuning),
+                                       "Play the open strings from low to high.")
+                row.play.setAccessibleName(f"Play {row.instrument} tuning")
+                row.play.setFixedWidth(40)
+                row.play.setEnabled(False)
+                row.preset.currentIndexChanged.connect(lambda i, tuning=row: tuning.play.setEnabled(i != 0))
+                grid.addWidget(row.play, index, 4)
+                grid.addWidget(row.detect, index, 5)
             grid.setColumnStretch(2, 1)
             grid.setColumnStretch(3, 1)
             self.guitar = self.guitar_tuning.edit
             self.bass = self.bass_tuning.edit
             self.fret = QSpinBox(); self.fret.setRange(1,36); self.fret.setValue(24)
+            self.fret.setToolTip("Set the highest fret available for tablature and playable-range filtering.")
             self.limit_playable_range = QCheckBox("Limit MIDI to playable range")
             self.limit_playable_range.setToolTip("Exclude guitar and bass notes that cannot be played with the tuning and maximum fret.")
             self.pitch_sensitivity = QComboBox()
             self.pitch_sensitivity.addItem("Standard", "standard")
             self.pitch_sensitivity.addItem("Low · fewer notes", "low")
             self.pitch_sensitivity.addItem("High · more notes", "high")
+            self.pitch_sensitivity.setToolTip("Lower sensitivity to reduce stray notes. Raise it to catch quieter notes.")
             self.single_note_bass = QCheckBox("Single-note bass")
             self.single_note_bass.setChecked(True)
             self.single_note_bass.setToolTip("Choose one bass pitch at a time. Turn off for chords or layered bass.")
@@ -617,43 +754,60 @@ def main(*, on_ready=None):
             self.stem_format.addItem("WAV + MIDI", "both")
             self.stem_format.addItem("WAV stems only", "wav")
             self.stem_format.addItem("MIDI stems only", "midi")
-            form.addRow("Export stems", self.stem_format)
+            self.stem_format.setToolTip("Save audio stems, transcribed MIDI notes, or both. Choose WAV or MP3 in Settings → Output.")
+            formats = QHBoxLayout()
+            formats.addWidget(self.stem_format, 1)
+            formats.addWidget(QLabel("Demucs model"))
+            formats.addWidget(self.sep, 1)
+            form.addRow("Export stems", formats)
             tempo = QHBoxLayout()
-            tempo.addWidget(self.auto_bpm)
-            tempo.addWidget(self.detect_tempo, 0, Qt.AlignmentFlag.AlignLeft)
             tempo.addWidget(self.bpm)
+            tempo.addWidget(self.detect_tempo, 0, Qt.AlignmentFlag.AlignLeft)
             tempo.addStretch(1)
-            form.addRow("MIDI tempo", tempo)
-            self.auto_bpm.toggled.connect(self.update_tempo_label)
-            self.fallback_bpm.valueChanged.connect(self.update_tempo_label)
-            self.update_tempo_label()
+            form.addRow("Project Tempo", tempo)
             instruments = QHBoxLayout()
             self.instruments = {}
+            self.auto_instruments = True
             for name in STEMS:
                 checkbox = QCheckBox(name.capitalize());checkbox.setProperty("stem",name)
+                checkbox.setToolTip(f"Include {name} in the selected stem exports.")
                 checkbox.setChecked(True)
                 self.instruments[name] = checkbox
                 checkbox.toggled.connect(self.clear_project_pitch)
+                checkbox.clicked.connect(self.manual_instruments)
                 instruments.addWidget(checkbox)
+            self.detect_instruments = self.button("Detect instruments", lambda: self.analyze_input("instruments"),
+                                                  "Check the available stems. A mixed recording needs separation first.")
+            instruments.addWidget(self.detect_instruments)
             form.addRow("Instruments", instruments)
-            self.cache = QCheckBox("Reuse cached separation for matching audio and model")
+            self.cache = QCheckBox("Reuse cached separation for matching audio and settings")
+            self.cache.setToolTip("Reuse verified stems when the recording, model and separation settings match.")
             self.cache.setChecked(True)
             form.addRow(self.tuning_panel)
             self.source.textChanged.connect(self.clear_project_pitch)
+            self.source.textChanged.connect(self.update_available_stems)
             self.advanced = QCheckBox("Advanced settings")
+            self.advanced.setToolTip("Show or hide layout, model, pitch, fret, and integration settings.")
             form.addRow(self.advanced)
             self.advanced_panel = QWidget()
             form.addRow(self.advanced_panel)
             form = QFormLayout(self.advanced_panel)
             form.setContentsMargins(0, 0, 0, 0)
-            self.stem_layout = QComboBox()
-            self.stem_layout.addItem("Whole song", False)
-            self.stem_layout.addItem("Song sections", True)
-            self.stem_layout.setToolTip("Song sections also saves automatically split clips for the selected instruments.")
-            form.addRow("Stem layout", self.stem_layout)
-            self.stem_layout.currentIndexChanged.connect(self.update_stem_format)
+            self.stem_layout = QButtonGroup(self)
+            self.whole_song = QPushButton("Whole song")
+            self.song_sections = QPushButton("Song sections")
+            layout_buttons = QHBoxLayout()
+            for button in (self.whole_song, self.song_sections):
+                button.setCheckable(True)
+                button.setObjectName("stemLayout")
+                self.stem_layout.addButton(button)
+                layout_buttons.addWidget(button)
+            self.whole_song.setChecked(True)
+            self.whole_song.setToolTip("Save full-length stems and use one scene for the Live Set.")
+            self.song_sections.setToolTip("Also save automatically split clips for the selected instruments.")
+            form.addRow("Stem layout", layout_buttons)
+            self.song_sections.toggled.connect(self.update_stem_format)
             form.addRow("Fallback tempo", self.fallback_bpm)
-            form.addRow("Separation model", self.sep)
             form.addRow("Separation device", self.device)
             form.addRow("Pitch runtime", self.runtime)
             pitch_row = QHBoxLayout()
@@ -667,7 +821,10 @@ def main(*, on_ready=None):
             form.addRow("Maximum fret", fret_row)
             self.map = QLineEdit(); self.map.setPlaceholderText("Default General MIDI")
             self.adapter = QLineEdit(); self.adapter.setPlaceholderText("Default experimental drum estimator")
-            self.groovee = QLineEdit(); self.groovee.setPlaceholderText("Optional existing MIDI import folder")
+            self.groovee = QLineEdit(self.base_dir("groovee")); self.groovee.setPlaceholderText("Optional existing MIDI import folder")
+            self.map.setToolTip("Choose a JSON file that maps drum sounds to MIDI note numbers.")
+            self.adapter.setToolTip("Choose a trusted JSON configuration for an external drum detector.")
+            self.groovee.setToolTip("Copy the exported drum MIDI into this existing Groovee folder.")
             form.addRow("Drum map JSON", self.field(self.map, lambda: self.json_file(self.map)))
             form.addRow("Trusted drum adapter JSON", self.field(self.adapter, lambda: self.json_file(self.adapter)))
             form.addRow("Groovee folder", self.field(self.groovee, lambda: self.folder(self.groovee)))
@@ -676,21 +833,28 @@ def main(*, on_ready=None):
             layout.addWidget(self.settings)
             self.panel = panel
             controls = QHBoxLayout()
-            self.start = self.button("Transcribe", self.launch);self.start.setObjectName("primaryAction")
+            self.start = self.button("Transcribe", self.launch, "Start processing the selected input and save the chosen formats.");self.start.setObjectName("primaryAction")
             self.stem_format.currentIndexChanged.connect(self.update_stem_format)
-            self.pause_job = self.button("Pause transcription",self.toggle_job_pause);self.pause_job.setObjectName("pauseAction")
+            self.pause_job = self.button("Pause transcription",self.toggle_job_pause,"Pause or resume the current job.");self.pause_job.setObjectName("pauseAction")
             self.pause_job.setEnabled(False)
             if not JobControl.supported:
                 self.pause_job.setToolTip("Transcription pause requires macOS or Linux.")
-            self.open = self.button("Open output", self.open_output); self.open.setEnabled(False)
-            self.reuse = self.button("Reuse these stems", self.reuse_project); self.reuse.setEnabled(False)
-            self.stop = self.button("Stop after current file", self.stop_batch)
+            self.open = self.button("Open output", self.open_output, "Show the selected project in your file manager."); self.open.setEnabled(False)
+            self.reuse = self.button("Reuse these stems", self.reuse_project, "Use this project's WAV stems for another transcription."); self.reuse.setEnabled(False)
+            self.stop = self.button("Stop after current file", self.stop_batch, "Finish the current song and skip remaining batch files.")
             self.stop.setEnabled(False); self.stop.hide()
-            self.open_batch = self.button("Open batch output", self.open_batch_output)
+            self.open_batch = self.button("Open batch output", self.open_batch_output, "Show the folder containing the batch projects.")
             self.open_batch.setEnabled(False); self.open_batch.hide()
+            self.cancel_job = self.button("Cancel transcription", self.cancel_transcription,
+                                          "Stop the current transcription and discard unfinished output.")
+            self.cancel_job.hide()
+            controls.addWidget(self.cancel_job)
             controls.addWidget(self.start); controls.addWidget(self.pause_job); controls.addWidget(self.stop)
             controls.addWidget(self.open); controls.addWidget(self.open_batch); controls.addWidget(self.reuse)
             self.progress = QProgressBar(); self.progress.setRange(0,100); self.progress.setValue(0); self.progress.setTextVisible(True)
+            for control in (self.pause_job, self.open, self.reuse, self.progress):
+                control.hide()
+            self.progress.setToolTip("Estimated completion of the current job or batch.")
             controls.addWidget(self.progress, 1)
             layout.addLayout(controls)
             self.status = QLabel("Ready · first mixed-song run may download model weights.")
@@ -702,21 +866,36 @@ def main(*, on_ready=None):
             self.live_actions = QWidget()
             actions = QHBoxLayout(self.live_actions)
             actions.setContentsMargins(0, 0, 0, 0)
-            actions.addWidget(QLabel("Generate Ableton Set"))
-            self.live_wav = self.button("WAV", lambda: self.generate_live_set(False))
-            self.live_midi = self.button("MIDI", lambda: self.generate_live_set(True))
-            actions.addWidget(self.live_wav)
-            actions.addWidget(self.live_midi)
-            self.open_live = self.button("Open Live Set", self.open_generated_set)
+            self.live_formats = QButtonGroup(self)
+            self.live_wav = QPushButton("WAV")
+            self.live_midi = QPushButton("MIDI")
+            self.live_wav.setToolTip("Select WAV clips for the Live Set. MP3 stems are decoded to WAV for Live.")
+            self.live_midi.setToolTip("Select editable MIDI clips for the Live Set. Requires transcribed notes.")
+            for button in (self.live_wav, self.live_midi):
+                button.setCheckable(True)
+                button.setObjectName("stemLayout")
+                self.live_formats.addButton(button)
+                actions.addWidget(button)
+            self.generate_live = self.button("Generate Ableton Set", self.generate_live_set, "Create a Live Set in the selected format and saved stem layout.")
+            self.generate_live.setObjectName("primaryAction")
+            self.generate_live.setEnabled(False)
+            actions.addWidget(self.generate_live)
+            self.live_formats.buttonToggled.connect(self.live_format_changed)
+            self.open_live = self.button("Open Live Set", self.open_generated_set, "Open the generated set in Ableton Live.")
             self.open_live.hide()
             actions.addWidget(self.open_live)
             actions.addStretch()
-            self.view_notes = self.button("View notes", self.show_notes)
+            self.player_button = self.button("Clip player", self.show_player, "Play whole songs, sections or individual parts.")
+            actions.addWidget(self.player_button)
+            self.view_notes = self.button("View notes", self.show_notes, "Inspect and audition notes from the selected stem.")
             actions.addWidget(self.view_notes)
             self.live_actions.hide()
             layout.addWidget(self.live_actions)
             self.queue = QTableWidget(0, 3);self.queue.setAlternatingRowColors(True)
             self.queue.setHorizontalHeaderLabels(["WAV file", "Status", "Project / error"])
+            for col, tip in enumerate(("Source recording for this batch item.", "Current processing state.",
+                                       "Saved project path or the reason processing failed.")):
+                self.queue.horizontalHeaderItem(col).setToolTip(tip)
             self.queue.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
             self.queue.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
             self.queue.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -738,6 +917,9 @@ def main(*, on_ready=None):
             self.table.itemSelectionChanged.connect(self.update_note_action)
             self.table.itemDoubleClicked.connect(lambda _: self.show_notes())
             self.table.setToolTip("Double-click a stem to view its notes.")
+            for col, tip in enumerate(("Instrument or vocal part.", "Number of detected MIDI notes.",
+                                       "Method used to process this stem.", "Notes without a playable string and fret assignment.")):
+                self.table.horizontalHeaderItem(col).setToolTip(tip)
             self.preloader = SignalPreloader()
             self.preloader.canvas.activated.connect(self.reveal_stem)
             self.result_stack = QStackedWidget()
@@ -747,23 +929,36 @@ def main(*, on_ready=None):
             # A hidden animation must not increase the idle window minimum size.
             self.result_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             self.result_stack.setMinimumHeight(90)
+            self.result_stack.hide()
             layout.addWidget(self.result_stack, 1)
             self.console = QTextBrowser(); self.console.setReadOnly(True)
+            self.console.setToolTip("Read processing details and click a saved project path to open it.")
             self.console.document().setMaximumBlockCount(1200); self.console.setMaximumHeight(120)
             self.console.setOpenLinks(False); self.console.setOpenExternalLinks(False)
             self.console.anchorClicked.connect(self.open_saved_path)
+            self.details = QCheckBox("Processing log")
+            self.details.setToolTip("Show processing details and links to saved projects.")
+            self.details.toggled.connect(self.console.setVisible)
+            self.console.hide()
+            self.details.hide()
+            layout.addWidget(self.details)
             layout.addWidget(self.console)
             self.main_layout = layout
             warning = QLabel("Estimates only: mixed and layered instruments are not always separable. Drum inference and six-stem separation are experimental.")
             warning.setObjectName("mutedText");warning.setWordWrap(True); layout.addWidget(warning)
             self.restore_preferences()
+            if self.theme_errors:
+                self.status.setText("Theme warning · " + self.theme_errors[0])
             self.album_mode_changed(self.batch.isChecked())
             self.theme.currentTextChanged.connect(self.change_theme)
+            QApplication.styleHints().colorSchemeChanged.connect(self.system_scheme_changed)
             self.change_theme(self.theme.currentText())
-            self.toggle_advanced(False)
+            self.toggle_advanced(self.advanced.isChecked())
         def change_theme(self,name):
             apply_theme(QApplication.instance(),name)
-            self.preferences.setValue("appearance",name)
+            self.preferences.setValue("appearance", name)
+            if name in self.theme_actions:
+                self.theme_actions[name].setChecked(True)
             c=colors(name)
             self.console.document().setDefaultStyleSheet("a { color: "+c["link"]+"; }")
             for index in range(self.table.rowCount()):
@@ -778,16 +973,25 @@ def main(*, on_ready=None):
                 c=colors(self.theme.currentText())
                 hue={"Saved":c["filled"],"Failed":c["error"],"Running":c["accent"],"Not processed":c["warning"]}.get(item.text(),c["secondary"])
                 item.setForeground(QColor(hue))
+        def refresh_models(self):
+            current = self.sep.currentText()
+            self.sep.clear()
+            self.sep.addItems(selectable_models())
+            if current:
+                self.sep.setCurrentText(current)
+
+        def update_audio_labels(self):
+            label = self.audio_format.upper()
+            self.stem_format.setItemText(0, label + " + MIDI")
+            self.stem_format.setItemText(1, label + " stems only")
+            self.update_stem_format()
+
         def update_stem_format(self):
             midi = self.stem_format.currentData() != "wav"
-            tempo = midi or self.stem_layout.currentData()
-            self.auto_bpm.setEnabled(tempo)
-            self.bpm.setEnabled(tempo)
-            self.fallback_bpm.setEnabled(tempo)
             self.limit_playable_range.setEnabled(midi)
             self.pitch_sensitivity.setEnabled(midi)
             self.single_note_bass.setEnabled(midi)
-            self.start.setText("Transcribe" if midi else "Export WAV stems")
+            self.start.setText("Transcribe" if midi else f"Export {self.audio_format.upper()} stems")
             for widget in (self.runtime, self.tuning_panel, self.fret, self.map, self.adapter, self.groovee):
                 widget.setEnabled(midi)
 
@@ -796,67 +1000,197 @@ def main(*, on_ready=None):
             self.settings.layout().activate()
             self.settings.setFixedHeight(self.settings.sizeHint().height())
 
-        def update_tempo_label(self):
-            self.auto_bpm.setText(f"Automatic Tempo Detection (Default: {self.fallback_bpm.value():g} BPM)")
-            self.bpm.setVisible(not self.auto_bpm.isChecked())
+        def separation_values(self):
+            return {"separation/" + key: value for key, value in asdict(self.separation).items()}
+
+        def settings_values(self):
+            values = {
+                "source": self.source.text(), "output": self.output.text(),
+                "album_root": self.album_root.text(), "album_artist": self.album_artist.text(),
+                "album_name": self.album_name.text(), "last_album_path": self.last_album_path,
+                "map": self.map.text(), "adapter": self.adapter.text(), "groovee": self.groovee.text(),
+                "separator": self.sep.currentText(), "device": self.device.currentText(),
+                "audio_format": self.audio_format, "mp3_bitrate": self.mp3_bitrate, "gpu_limit": self.gpu_limit,
+                "runtime": self.runtime.currentText(), "appearance": self.theme.currentText(),
+                "stem_format": self.stem_format.currentData(), "split_sections": self.song_sections.isChecked(),
+                "bpm": self.bpm.value(), "fallback_bpm": self.fallback_bpm.value(),
+                "limit_playable_range": self.limit_playable_range.isChecked(),
+                "single_note_bass": self.single_note_bass.isChecked(),
+                "pitch_sensitivity": self.pitch_sensitivity.currentData(), "max_fret": self.fret.value(),
+                "reuse_cache": self.cache.isChecked(), "batch_mode": self.batch.isChecked(),
+                "advanced": self.advanced.isChecked(), "auto_instruments": self.auto_instruments,
+            }
+            values.update(self.separation_values())
+            for row in (self.guitar_tuning, self.bass_tuning):
+                values[row.instrument] = "Auto" if row.preset.currentIndex() == 0 else row.edit.text()
+            for name, box in self.instruments.items():
+                values[f"instruments/{name}"] = box.isChecked()
+            return values
 
         def restore_preferences(self):
-            self.stem_layout.setCurrentIndex(int(self.preferences.value("split_sections", False, type=bool)))
-            self.auto_bpm.setChecked(self.preferences.value("auto_bpm", False, type=bool))
-            self.limit_playable_range.setChecked(self.preferences.value("limit_playable_range", False, type=bool))
-            self.single_note_bass.setChecked(self.preferences.value("single_note_bass", True, type=bool))
-            sensitivity = self.preferences.value("pitch_sensitivity", "standard", type=str)
-            self.pitch_sensitivity.setCurrentIndex(max(0, self.pitch_sensitivity.findData(sensitivity)))
-            index = self.stem_format.findData(self.preferences.value("stem_format", "both", type=str))
-            self.stem_format.setCurrentIndex(max(0, index))
-            for key, edit in (("source", self.source), ("output", self.output), ("map", self.map), ("adapter", self.adapter), ("groovee", self.groovee)):
-                edit.setText(self.preferences.value(key, edit.text(), type=str))
+            values = {key: self.preferences.value(key, default, type=type(default))
+                      for key, default in self.settings_values().items()}
+            if self.preferences.value("auto_bpm", False, type=bool):
+                values["bpm"] = 0.0
+            if not self.preferences.contains("auto_instruments"):
+                values["auto_instruments"] = all(values[f"instruments/{name}"] for name in STEMS)
+            for key in ("output", "album_root", "groovee"):
+                if self.preferences.value("paths/" + key):
+                    values[key] = self.base_dir(key)
+            try:
+                self.separation_from(values)
+            except ValueError:
+                values.update(self.separation_values())
+            if self.follow_system or values["appearance"] not in THEMES:
+                values["appearance"] = system_theme()
+            self.apply_settings(values)
+
+        def separation_from(self, values):
+            settings = Separation(**{key: values["separation/" + key] for key in asdict(DEFAULT)})
+            settings.validate()
+            return settings
+
+        def apply_settings(self, values):
+            self.separation = self.separation_from(values)
+            self.audio_format = values["audio_format"]
+            self.mp3_bitrate = values["mp3_bitrate"]
+            self.gpu_limit = values["gpu_limit"]
+            self.update_audio_labels()
+            self.stem_layout.buttons()[int(values["split_sections"])].setChecked(True)
+            self.limit_playable_range.setChecked(values["limit_playable_range"])
+            self.single_note_bass.setChecked(values["single_note_bass"])
+            self.pitch_sensitivity.setCurrentIndex(self.pitch_sensitivity.findData(values["pitch_sensitivity"]))
+            self.stem_format.setCurrentIndex(self.stem_format.findData(values["stem_format"]))
+            for key, edit in (("source", self.source), ("output", self.output), ("map", self.map),
+                              ("adapter", self.adapter), ("groovee", self.groovee), ("album_root", self.album_root)):
+                edit.setText(values[key])
             for row in (self.guitar_tuning, self.bass_tuning):
-                row.restore(self.preferences.value(row.instrument, row.edit.text(), type=str))
-            for key, combo in (("separator", self.sep), ("device", self.device), ("runtime", self.runtime)):
-                value = self.preferences.value(key, combo.currentText(), type=str)
-                if combo.findText(value) >= 0:
-                    combo.setCurrentText(value)
-            appearance=self.preferences.value("appearance","Midnight",type=str)
-            if self.theme.findText(appearance)>=0:self.theme.setCurrentText(appearance)
-            self.bpm.setValue(self.preferences.value("bpm", 120.0, type=float))
-            fallback = self.bpm.value() if self.auto_bpm.isChecked() else 120.0
-            self.fallback_bpm.setValue(self.preferences.value("fallback_bpm", fallback, type=float))
-            self.fret.setValue(self.preferences.value("max_fret", 24, type=int))
-            self.cache.setChecked(self.preferences.value("reuse_cache", True, type=bool))
-            self.album_root.setText(self.preferences.value("album_root",self.album_root.text(),type=str))
-            self.last_album_path=self.preferences.value("last_album_path","",type=str)
-            self.batch.setChecked(self.preferences.value("batch_mode", False, type=bool))
+                row.restore(values[row.instrument])
+            for key, combo in (("separator", self.sep), ("device", self.device), ("runtime", self.runtime),
+                               ("appearance", self.theme)):
+                combo.setCurrentText(values[key])
+            self.bpm.setValue(values["bpm"])
+            self.fallback_bpm.setValue(values["fallback_bpm"])
+            self.fret.setValue(values["max_fret"])
+            self.cache.setChecked(values["reuse_cache"])
+            self.last_album_path = values["last_album_path"]
+            self.batch.setChecked(values["batch_mode"])
+            self.album_artist.setText(values["album_artist"])
+            self.album_name.setText(values["album_name"])
+            self.auto_instruments = values["auto_instruments"]
             for name, checkbox in self.instruments.items():
-                checkbox.setChecked(self.preferences.value(f"instruments/{name}", True, type=bool))
+                checkbox.setChecked(values[f"instruments/{name}"])
+            self.advanced.setChecked(values["advanced"])
+
         def save_preferences(self):
-            self.preferences.setValue("split_sections", self.stem_layout.currentData())
-            self.preferences.setValue("stem_format", self.stem_format.currentData())
-            for row in (self.guitar_tuning, self.bass_tuning):
-                self.preferences.setValue(row.instrument, row.edit.text())
-            for key, edit in (("source", self.source), ("output", self.output), ("map", self.map), ("adapter", self.adapter), ("groovee", self.groovee)):
-                self.preferences.setValue(key, edit.text())
-            for key, combo in (("separator", self.sep), ("device", self.device), ("runtime", self.runtime)):
-                self.preferences.setValue(key, combo.currentText())
-            self.preferences.setValue("appearance",self.theme.currentText())
-            self.preferences.setValue("bpm", self.bpm.value())
-            self.preferences.setValue("fallback_bpm", self.fallback_bpm.value())
-            self.preferences.setValue("auto_bpm", self.auto_bpm.isChecked())
-            self.preferences.setValue("limit_playable_range", self.limit_playable_range.isChecked())
-            self.preferences.setValue("single_note_bass", self.single_note_bass.isChecked())
-            self.preferences.setValue("pitch_sensitivity", self.pitch_sensitivity.currentData())
-            self.preferences.setValue("max_fret", self.fret.value())
-            self.preferences.setValue("reuse_cache", self.cache.isChecked())
-            self.preferences.setValue("batch_mode", self.batch.isChecked())
-            self.preferences.setValue("album_root",self.album_root.text())
-            self.preferences.setValue("last_album_path",self.last_album_path)
-            for name, checkbox in self.instruments.items():
-                self.preferences.setValue(f"instruments/{name}", checkbox.isChecked())
+            for key, value in self.settings_values().items():
+                self.preferences.setValue(key, value)
+            self.preferences.setValue("follow_system", self.follow_system)
+            self.preferences.setValue("auto_bpm", self.bpm.value() == 0)
             self.preferences.sync()
+
+        def save_settings_preset(self):
+            from PySide6.QtCore import QSaveFile, QIODevice
+            path, _ = QFileDialog.getSaveFileName(self, "Save Stemulate preset", str(Path(self.base_dir("presets")) / "Stemulate.json"), "JSON (*.json)")
+            if not path:
+                return
+            file = QSaveFile(path)
+            payload = json.dumps({"version": 1, "settings": self.settings_values()}, indent=2).encode()
+            if not file.open(QIODevice.OpenModeFlag.WriteOnly) or file.write(payload) != len(payload) or not file.commit():
+                self.status.setText(f"Could not save preset. {file.errorString()}")
+                return
+            self.status.setText(f"Preset saved · {path}")
+
+        def load_settings_preset(self):
+            path, _ = QFileDialog.getOpenFileName(self, "Load Stemulate preset", self.base_dir("presets"), "JSON (*.json)")
+            if not path:
+                return
+            try:
+                document = json.loads(Path(path).read_text(encoding="utf-8"))
+                values = self.validate_settings(document)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                self.status.setText(f"Could not load preset. {error}")
+                return
+            self.select_theme(values["appearance"])
+            self.apply_settings(values)
+            self.status.setText(f"Preset loaded · {path}")
+
+        def validate_settings(self, document):
+            values = document["settings"]
+            defaults = self.settings_values()
+            if isinstance(values, dict):
+                values = dict(values)
+                legacy = {"audio_format": "wav", "mp3_bitrate": 320, "gpu_limit": 0}
+                legacy.update({"separation/" + key: value for key, value in asdict(DEFAULT).items()})
+                for key, default in legacy.items():
+                    values.setdefault(key, default)
+            if document["version"] != 1 or not isinstance(values, dict) or values.keys() != defaults.keys():
+                raise ValueError("Expected a complete Stemulate preset.")
+            for key, default in defaults.items():
+                if type(values[key]) is not type(default):
+                    raise ValueError(f"Invalid value for {key}.")
+            for key, combo in (("separator", self.sep), ("device", self.device), ("runtime", self.runtime),
+                               ("appearance", self.theme)):
+                if combo.findText(values[key]) < 0:
+                    raise ValueError(f"Unknown {key}.")
+            for key, combo in (("stem_format", self.stem_format), ("pitch_sensitivity", self.pitch_sensitivity)):
+                if combo.findData(values[key]) < 0:
+                    raise ValueError(f"Unknown {key}.")
+            if not (values["bpm"] == 0 or 20 <= values["bpm"] <= 300) or not 20 <= values["fallback_bpm"] <= 300:
+                raise ValueError("Invalid project tempo.")
+            if not 1 <= values["max_fret"] <= 36:
+                raise ValueError("Invalid maximum fret.")
+            for name in ("guitar", "bass"):
+                if values[name] != "Auto":
+                    parse_tuning(values[name], name)
+            self.separation_from(values)
+            if values["audio_format"] not in ("wav", "mp3") or values["mp3_bitrate"] not in MP3_BITRATES:
+                raise ValueError("Invalid audio output settings.")
+            if not (values["gpu_limit"] == 0 or 10 <= values["gpu_limit"] <= 100):
+                raise ValueError("Invalid GPU memory limit.")
+            return values
+
+        def manual_instruments(self):
+            self.auto_instruments = False
+
+        def update_available_stems(self):
+            if not self.auto_instruments or self.batch.isChecked():
+                return
+            source = Path(self.source.text().strip()).expanduser()
+            available = STEMS
+            if self.source.text().strip() and source.is_dir():
+                from .pipeline import discover
+                try:
+                    available = discover(source)
+                except (OSError, ValueError):
+                    return
+            for name, box in self.instruments.items():
+                box.setChecked(name in available)
+
+        def update_folder_action(self):
+            path = self.source.text().strip()
+            self.switch_folder.setVisible(bool(path) and Path(path).expanduser().is_dir())
+            self.switch_folder.setText("Treat as stems" if self.batch.isChecked() else "Treat as WAV batch")
+
+        def update_input_label(self):
+            text = self.source.text().strip()
+            path = Path(text).expanduser()
+            label = "Choose input"
+            if text:
+                if self.batch.isChecked():
+                    label = "WAV batch"
+                elif path.is_dir():
+                    label = "Project" if (path / "manifest.json").is_file() else "Stem folder"
+                else:
+                    label = "Audio file"
+            self.input_menu.setText(label)
+
         def album_mode_changed(self,enabled):
-            for button in (self.guitar_tuning.detect, self.bass_tuning.detect, self.detect_pitch, self.detect_tempo):
+            self.update_input_label()
+            for button in (self.guitar_tuning.detect, self.bass_tuning.detect, self.detect_pitch, self.detect_tempo, self.detect_instruments):
                 button.setEnabled(not enabled)
             self.album_panel.setVisible(enabled)
+            self.update_available_stems()
             if enabled:
                 self.refresh_album()
             else:
@@ -934,21 +1268,210 @@ def main(*, on_ready=None):
         def section_closed(self):
             self.section_dialog = None
 
-        def previous_project(self):
-            path = QFileDialog.getExistingDirectory(self, "Choose a Stemulate project", self.output.text())
-            if path:
-                folder = Path(path)
-                if not (folder/"manifest.json").is_file() or not (folder/"stems").is_dir():
-                    QMessageBox.warning(self, "Choose a project", "Select a project containing manifest.json and a stems folder.")
+        def setup_menus(self):
+            self.app_menu = self.menuBar().addMenu("Stemulate")
+            save_project = self.app_menu.addAction("Save Project…", self.save_project, QKeySequence.StandardKey.Save)
+            load_project = self.app_menu.addAction("Load Project…", self.load_project, QKeySequence.StandardKey.Open)
+            self.app_menu.addSeparator()
+            self.save_preset = self.app_menu.addAction("Save Preset…", self.save_settings_preset)
+            self.load_preset = self.app_menu.addAction("Load Preset…", self.load_settings_preset)
+            self.app_menu.addSeparator()
+            self.settings_action = self.app_menu.addAction("Settings…", lambda: PathSettings(self).exec())
+            self.settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
+            self.settings_action.setShortcut(QKeySequence.StandardKey.Preferences)
+            self.project_actions = (save_project, load_project, self.save_preset, self.load_preset, self.settings_action)
+            if sys.platform == "darwin" and self.menuBar().isNativeMenuBar():
+                for action in self.project_actions[:-1]:
+                    action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
+            self.theme_menu = self.menuBar().addMenu("View").addMenu("Theme")
+            help_menu = self.menuBar().addMenu("Help")
+            help_menu.addAction("View Help", self.view_help, QKeySequence.StandardKey.HelpContents)
+            help_menu.addAction("Search Help…", lambda: self.view_help(search=True))
+            self.help_viewer = None
+            self.follow_system = not self.preferences.contains("appearance") or self.preferences.value(
+                "follow_system", False, type=bool)
+            self.theme_actions = {}
+            self.theme_menu.aboutToShow.connect(self.refresh_themes)
+            self.build_theme_menu()
+
+        def enable_project_actions(self, enabled):
+            for action in self.project_actions:
+                action.setEnabled(enabled)
+
+        def view_help(self, search=False):
+            from .help_viewer import HelpViewer
+            if self.help_viewer is None:
+                self.help_viewer = HelpViewer(self)
+            if not search:
+                self.help_viewer.search.clear()
+                self.help_viewer.open_page("index.md")
+            self.help_viewer.show()
+            self.help_viewer.raise_()
+            self.help_viewer.activateWindow()
+            if search:
+                self.help_viewer.search.setFocus()
+                self.help_viewer.search.selectAll()
+
+        def build_theme_menu(self):
+            self.theme_menu.clear()
+            self.theme_actions.clear()
+            if hasattr(self, "theme_group"):
+                self.theme_group.deleteLater()
+            self.theme_group = QActionGroup(self.theme_menu)
+            for name in ("Daybreak", "Midnight", "Sepia", *sorted(set(THEMES) - {"Daybreak", "Midnight", "Sepia"})):
+                action = self.theme_menu.addAction(name.replace("&", "&&"))
+                action.setCheckable(True)
+                action.setChecked(name == self.theme.currentText())
+                action.triggered.connect(lambda checked=False, value=name: self.select_theme(value))
+                self.theme_group.addAction(action)
+                self.theme_actions[name] = action
+            self.theme_menu.addSeparator()
+            self.theme_menu.addAction("Custom", self.custom_theme)
+
+        def refresh_themes(self):
+            current = self.theme.currentText()
+            errors = load_themes()
+            if errors:
+                self.status.setText("Theme warning · " + errors[0])
+            with QSignalBlocker(self.theme):
+                self.theme.clear()
+                self.theme.addItems(list(THEMES))
+                self.theme.setCurrentText(current if current in THEMES else system_theme())
+            self.build_theme_menu()
+            self.change_theme(self.theme.currentText())
+
+        def select_theme(self, name):
+            self.follow_system = False
+            self.preferences.setValue("follow_system", False)
+            self.theme.setCurrentText(name)
+
+        def system_scheme_changed(self, scheme):
+            if self.follow_system:
+                self.theme.setCurrentText(system_theme())
+
+        def custom_theme(self):
+            editor = ThemeEditor(self, self.theme.currentText())
+            accepted = editor.exec()
+            THEMES.pop("Preview", None)
+            self.refresh_themes()
+            if accepted:
+                self.select_theme(editor.name.text().strip())
+
+        def base_dir(self, key):
+            default = str(default_output()) if key in ("output", "album_root") else str(Path.home())
+            if key in ("groovee", "sections"):
+                default = ""
+            return self.preferences.value("paths/" + key) or default
+
+        def save_project(self):
+            from PySide6.QtCore import QSaveFile, QIODevice
+            title = self.project.name if self.project else "Untitled"
+            path, _ = QFileDialog.getSaveFileName(self, "Save Stemulate project",
+                str(Path(self.base_dir("output")) / (title + ".stemulate")), "Stemulate projects (*.stemulate)")
+            if not path:
+                return
+            if Path(path).suffix.lower() != ".stemulate":
+                path += ".stemulate"
+            document = {"version": 1, "settings": self.settings_values(),
+                        "results": str(self.project.absolute()) if self.project else None}
+            file = QSaveFile(path)
+            data = json.dumps(document, indent=2).encode()
+            if not file.open(QIODevice.OpenModeFlag.WriteOnly) or file.write(data) != len(data) or not file.commit():
+                self.status.setText("Unable to save project · " + file.errorString())
+                return
+            self.status.setText("Project saved · " + path)
+
+        def load_project(self):
+            path, _ = QFileDialog.getOpenFileName(self, "Load Stemulate project", self.base_dir("output"),
+                "Stemulate projects (*.stemulate manifest.json)")
+            if not path:
+                return
+            try:
+                file = Path(path)
+                values = None
+                if file.name == "manifest.json":
+                    project = file.parent
                 else:
-                    self.source.setText(str(folder))
-                    self.batch.setChecked(False)
+                    document = json.loads(file.read_text(encoding="utf-8"))
+                    values = self.validate_settings(document)
+                    project = Path(document["results"]) if document["results"] else None
+                if project:
+                    manifest = json.loads((project / "manifest.json").read_text(encoding="utf-8"))
+                    tracks = manifest["tracks"]
+                    separation = Separation(**(manifest.get("separation_settings") or {}))
+                    separation.validate()
+                    if not isinstance(tracks, dict) or not tracks or any(
+                            name not in STEMS or not isinstance(track["engine"], str) for name, track in tracks.items()):
+                        raise ValueError("Invalid project tracks")
+                    if not isinstance(manifest["bpm"], (int, float)) or not 20 <= manifest["bpm"] <= 300:
+                        raise ValueError("Invalid project tempo")
+                    if manifest["stem_format"] not in ("both", "wav", "midi"):
+                        raise ValueError("Unknown project format")
+                    if manifest.get("key") and not isinstance(manifest["key"]["name"], str):
+                        raise ValueError("Invalid key name")
+                    if not isinstance(manifest.get("max_fret", 24), int):
+                        raise ValueError("Invalid maximum fret")
+                    for name in ("guitar", "bass"):
+                        if name + "_tuning" in manifest or (manifest.get("auto_" + name) and name in tracks):
+                            parse_tuning(format_tuning(manifest[name + "_tuning"]), name)
+                    if not isinstance(manifest.get("tempo_mode", ""), str):
+                        raise ValueError("Invalid tempo mode")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                self.status.setText("Could not load project · " + str(exc))
+                return
+            self.queue.hide()
+            self.batch_projects.clear()
+            self.open_batch.hide()
+            self.console.clear()
+            self.details.setChecked(False)
+            self.details.hide()
+            if values:
+                self.select_theme(values["appearance"])
+                self.apply_settings(values)
+            else:
+                self.batch.setChecked(False)
+                self.source.setText(str(project) if (project / "stems").is_dir() else "")
+                self.bpm.setValue(manifest["bpm"])
+                if manifest.get("audio_format") in ("wav", "mp3"):
+                    self.audio_format = manifest["audio_format"]
+                    self.mp3_bitrate = manifest.get("mp3_bitrate") or 320
+                    self.update_audio_labels()
+                if self.sep.findText(manifest.get("separator") or "") >= 0:
+                    self.sep.setCurrentText(manifest["separator"])
+                    self.separation = separation
+                self.auto_instruments = False
+                self.fret.setValue(manifest.get("max_fret", 24))
+                self.stem_format.setCurrentIndex(self.stem_format.findData(manifest["stem_format"]))
+                self.song_sections.setChecked(bool(manifest.get("split_sections")))
+                self.whole_song.setChecked(not manifest.get("split_sections"))
+                for name, box in self.instruments.items():
+                    box.setChecked(name in tracks)
+                for row in (self.guitar_tuning, self.bass_tuning):
+                    if row.instrument + "_tuning" in manifest:
+                        row.set_pitches(tuple(manifest[row.instrument + "_tuning"]))
+                    else:
+                        row.select_preset(0)
+            summary = self.show_project(project) or []
+            self.status.setText(" · ".join(["Project loaded", *summary, path]))
+
+        def show_player(self):
+            from .player import Player
+            self.preview.stop()
+            try:
+                player = Player(self, self.project, self.project_tracks)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                self.status.setText("Unable to open clips · " + str(exc))
+                return
+            player.exec()
+            player.deleteLater()
+
         def reuse_project(self):
             if self.project:
                 self.source.setText(str(self.project))
                 self.batch.setChecked(False)
                 self.status.setText("Previous project selected. Choose instruments and transcribe without separation.")
         def append_log(self, message):
+            self.details.show()
             # Never interpret model diagnostics or filenames as markup.
             if message.startswith("Saved "):
                 path = Path(message[len("Saved "):])
@@ -964,7 +1487,7 @@ def main(*, on_ready=None):
                 else:
                     QMessageBox.warning(self, "Folder unavailable", f"The saved folder no longer exists: {path}")
         def on_log(self, message):
-            if message.startswith("MPS separation failed"):
+            if message.startswith(("MPS separation failed", "CUDA separation failed")):
                 self.mps_failed = True
             if not quiet_info(message):
                 self.append_log(message)
@@ -983,6 +1506,8 @@ def main(*, on_ready=None):
             now=self.paused_at if self.paused_at is not None else time.monotonic()
             elapsed = max(0,int(now-self.started-self.paused_seconds))
             estimate = "file-weighted progress" if self.batch_output is not None else "estimating…"
+            if self.worker is not None and self.worker.control.cancelled:
+                return
             if self.worker is not None and self.worker.isInterruptionRequested():
                 estimate = "stopping after current file"
             if self.had_pause and self.batch_output is None:
@@ -994,10 +1519,16 @@ def main(*, on_ready=None):
                 self.status.setText(f"Paused · {self.stage} · {elapsed//60}m {elapsed%60:02d}s active elapsed")
             else:
                 self.status.setText(f"{self.stage} · {elapsed//60}m {elapsed%60:02d}s active elapsed · {estimate}")
-        def button(self, name, callback):
-            b = QPushButton(name); b.clicked.connect(callback); return b
+        def button(self, name, callback, tip=""):
+            b = QPushButton(name)
+            b.clicked.connect(callback)
+            b.setToolTip(tip)
+            return b
         def field(self, edit, callback):
-            row = QHBoxLayout(); row.addWidget(edit); row.addWidget(self.button("Browse…", callback)); return row
+            row = QHBoxLayout()
+            row.addWidget(edit)
+            row.addWidget(self.button("Browse…", callback, edit.toolTip()))
+            return row
         def folder(self, edit):
             p = QFileDialog.getExistingDirectory(self, "Choose folder", edit.text() or str(Path.home()))
             if p: edit.setText(p)
@@ -1007,22 +1538,22 @@ def main(*, on_ready=None):
             self.choose_source_folder(True)
         def choose_source_folder(self, batch):
             path = QFileDialog.getExistingDirectory(self, "Choose WAV batch folder" if batch else "Choose separated stems",
-                                                    self.source.text() or str(Path.home()))
+                                                    self.source.text() or self.base_dir("input"))
             if path:
                 self.source.setText(path)
                 self.batch.setChecked(batch)
                 if batch:self.refresh_album()
         def file_source(self):
-            p, _ = QFileDialog.getOpenFileName(self, "Choose local audio", "", "Audio (*.wav *.mp3 *.flac *.aiff *.aif *.m4a *.ogg *.aac)")
+            p, _ = QFileDialog.getOpenFileName(self, "Choose local audio", self.base_dir("input"), "Audio (*.wav *.mp3 *.flac *.aiff *.aif *.m4a *.ogg *.aac)")
             if p:
                 self.source.setText(p)
                 self.batch.setChecked(False)
         def json_file(self, edit):
-            p, _ = QFileDialog.getOpenFileName(self, "Choose JSON configuration", "", "JSON (*.json)")
+            p, _ = QFileDialog.getOpenFileName(self, "Choose JSON configuration", self.base_dir("config"), "JSON (*.json)")
             if p: edit.setText(p)
         def clear_project_pitch(self):
             self.key_label.setText("Not detected")
-            self.key_label.setToolTip("")
+            self.key_label.setToolTip("Use Detect Pitch to estimate the dominant pitch and key.")
 
         def analyze_input(self, mode, instrument=None):
             if self.analysis_worker is not None or self.worker is not None or self.live_worker.isRunning():
@@ -1034,14 +1565,15 @@ def main(*, on_ready=None):
                 cfg = Config(source=Path(self.source.text().strip()).expanduser(),
                              output=Path(self.output.text().strip()).expanduser(),
                              instruments=tuple(name for name, box in self.instruments.items() if box.isChecked()),
-                             separator=self.sep.currentText(), device=self.device.currentText(),
+                             separator=self.sep.currentText(), device=self.device.currentText(), separation=self.separation, gpu_limit=self.gpu_limit,
                              reuse_cache=self.cache.isChecked() and bool(self.output.text().strip()))
-                if instrument:
+                if instrument and getattr(self, f"{instrument}_tuning").preset.currentIndex() != 0:
                     setattr(cfg, instrument, parse_tuning(getattr(self, instrument).text(), instrument))
                 cfg.validate()
             except ValueError as error:
                 self.status.setText(str(error))
                 return
+            self.enable_project_actions(False)
             self.panel.setEnabled(False)
             self.settings.setEnabled(False)
             self.start.setEnabled(False)
@@ -1054,10 +1586,17 @@ def main(*, on_ready=None):
             self.analysis_worker.detected.connect(self.analysis_result)
             self.analysis_worker.failed.connect(self.status.setText)
             self.analysis_worker.finished.connect(self.analysis_finished)
+            self.analysis_busy = BusyDialog(self, self.status.text())
             self.analysis_worker.start()
 
         def analysis_result(self, message, suggestions):
+            self.analysis_busy.accept()
             self.status.setText(message)
+            if "instruments" in suggestions:
+                self.auto_instruments = True
+                for name, box in self.instruments.items():
+                    box.setChecked(name in suggestions["instruments"])
+                return
             if "pitch" in suggestions:
                 self.key_label.setText(suggestions["pitch"])
                 self.key_label.setToolTip(message)
@@ -1076,14 +1615,16 @@ def main(*, on_ready=None):
             if dialog.clickedButton() is apply:
                 if "bpm" in suggestions:
                     self.bpm.setValue(suggestions["bpm"])
-                    self.auto_bpm.setChecked(False)
                 else:
                     for name, pitches in suggestions.items():
                         getattr(self, f"{name}_tuning").set_pitches(pitches)
 
         def analysis_finished(self):
+            self.analysis_busy.accept()
+            self.analysis_busy.deleteLater()
             self.analysis_worker.deleteLater()
             self.analysis_worker = None
+            self.enable_project_actions(True)
             self.panel.setEnabled(True)
             self.settings.setEnabled(True)
             self.start.setEnabled(True)
@@ -1098,10 +1639,14 @@ def main(*, on_ready=None):
                 if device == "auto" and self.mps_failed:
                     device = "cpu"
                 cfg = Config(source=Path(self.source.text()).expanduser(), output=Path(self.output.text()).expanduser(),
-                    bpm=self.fallback_bpm.value() if self.auto_bpm.isChecked() else self.bpm.value(),
-                    auto_bpm=self.auto_bpm.isChecked(),
-                    split_sections=self.stem_layout.currentData(),
-                    device=device, separator=self.sep.currentText(),
+                    bpm=self.bpm.value() or self.fallback_bpm.value(),
+                    auto_bpm=self.bpm.value() == 0,
+                    auto_instruments=self.auto_instruments,
+                    auto_guitar=self.guitar_tuning.preset.currentIndex() == 0,
+                    auto_bass=self.bass_tuning.preset.currentIndex() == 0,
+                    split_sections=self.song_sections.isChecked(),
+                    device=device, separator=self.sep.currentText(), separation=self.separation,
+                    audio_format=self.audio_format, mp3_bitrate=self.mp3_bitrate, gpu_limit=self.gpu_limit,
                     pitch_runtime=self.runtime.currentText(), max_fret=self.fret.value(),
                     instruments=tuple(name for name, box in self.instruments.items() if box.isChecked()),
                     reuse_cache=self.cache.isChecked(), stem_format=self.stem_format.currentData())
@@ -1109,13 +1654,26 @@ def main(*, on_ready=None):
                     cfg.limit_playable_range = self.limit_playable_range.isChecked()
                     cfg.pitch_sensitivity = self.pitch_sensitivity.currentData()
                     cfg.single_note_bass = self.single_note_bass.isChecked()
-                    cfg.guitar = parse_tuning(self.guitar.text(), "guitar")
-                    cfg.bass = parse_tuning(self.bass.text(), "bass")
+                    if not cfg.auto_guitar:
+                        cfg.guitar = parse_tuning(self.guitar.text(), "guitar")
+                    if not cfg.auto_bass:
+                        cfg.bass = parse_tuning(self.bass.text(), "bass")
                     cfg.drum_map = opt(self.map)
                     cfg.drum_adapter = opt(self.adapter)
                     cfg.groovee_dir = opt(self.groovee)
                 cfg.validate()
                 files = discover_wavs(cfg.source) if self.batch.isChecked() else None
+                if files is None:
+                    existing = matching_project(cfg.output, cfg.source)
+                    if existing is not None:
+                        overwrite = confirm_overwrite(self, existing)
+                        if overwrite is None:
+                            return
+                        if existing == cfg.output:
+                            cfg.output = existing.parent
+                        if overwrite:
+                            cfg.replace_project = existing
+                            cfg.validate()
             except Exception as exc:
                 QMessageBox.warning(self, "Check settings", str(exc)); return
             self.save_preferences()
@@ -1136,7 +1694,17 @@ def main(*, on_ready=None):
                     self.color_queue(index)
             if device == "cpu" and self.device.currentText() == "auto":
                 self.append_log("Using CPU because MPS failed earlier in this session.")
+            self.enable_project_actions(False)
             self.start.setEnabled(False); self.settings.setEnabled(False); self.panel.setEnabled(False)
+            self.preview.stop()
+            self.cancel_job.setEnabled(True)
+            self.cancel_job.show()
+            self.progress.show()
+            self.pause_job.setVisible(JobControl.supported)
+            self.open.hide()
+            self.reuse.hide()
+            self.result_stack.show()
+            self.details.show()
             self.progress.setRange(0,100); self.progress.setValue(0)
             self.paused_at=None;self.paused_seconds=0.0;self.had_pause=False
             self.pause_job.setText("Pause transcription");self.pause_job.setEnabled(JobControl.supported)
@@ -1155,7 +1723,7 @@ def main(*, on_ready=None):
             self.worker.progress.connect(self.on_log)
             self.worker.measured.connect(self.on_progress)
             self.worker.succeeded.connect(self.done)
-            self.worker.failed.connect(self.error)
+            self.worker.failed.connect(self.job_failed)
             self.worker.batch_item.connect(self.batch_item)
             self.worker.stem_ready.connect(self.record_stem)
             self.worker.batch_finished.connect(self.batch_done)
@@ -1167,13 +1735,22 @@ def main(*, on_ready=None):
             self.live_actions.setVisible(path is not None)
             self.project = Path(path) if path is not None else None
             self.table.setRowCount(0)
+            self.open.setVisible(self.project is not None)
+            self.reuse.setVisible(self.project is not None and (self.project/"stems").is_dir())
+            self.result_stack.setVisible(self.project is not None or self.worker is not None)
             self.open.setEnabled(self.project is not None)
             self.reuse.setEnabled(self.project is not None and self.worker is None and (self.project/"stems").is_dir())
             if self.project is None:
                 return
             manifest = json.loads((self.project/"manifest.json").read_text())
+            self.project_tracks = manifest["tracks"]
             self.live_wav.setEnabled(any("stem" in track for track in manifest["tracks"].values()))
             self.live_midi.setEnabled(any("midi" in track for track in manifest["tracks"].values()))
+            self.live_formats.setExclusive(False)
+            for button in self.live_formats.buttons():
+                button.setChecked(False)
+            self.live_formats.setExclusive(True)
+            self.generate_live.setEnabled(False)
             self.live_actions.setEnabled(self.worker is None)
             summary = []
             if manifest.get("tempo_mode", "").startswith("automatic"):
@@ -1183,6 +1760,9 @@ def main(*, on_ready=None):
                 key = manifest["key"]
                 summary.append(f"Estimated key · {key['name']}" if key else "Key undetermined")
                 self.key_label.setText(summary[-1])
+            for name in ("guitar", "bass"):
+                if manifest.get(f"auto_{name}") and name in manifest["tracks"]:
+                    summary.append(f"{name.capitalize()} tuning · {format_tuning(manifest[f'{name}_tuning'])}")
             if summary:
                 self.status.setText(" · ".join(summary))
             for index, (name, details) in enumerate(manifest["tracks"].items()):
@@ -1221,15 +1801,22 @@ def main(*, on_ready=None):
                 self.status.setText(str(error))
                 return
             NoteDialog(self, name, notes).exec()
-        def generate_live_set(self, midi):
-            if self.project is None or self.live_worker.isRunning():
+        def live_format_changed(self, button, checked):
+            if checked:
+                self.generate_live.setEnabled(True)
+                self.open_live.hide()
+
+        def generate_live_set(self):
+            selected = self.live_formats.checkedButton()
+            if self.project is None or self.live_worker.isRunning() or selected is None:
                 return
-            self.live_worker.options = {"live_project": self.project, "midi": midi}
+            self.live_worker.options = {"live_project": self.project, "midi": selected is self.live_midi}
             self.start.setEnabled(False)
             self.live_actions.setEnabled(False)
             self.queue.setEnabled(False)
             self.open_live.hide()
             self.status.setText("Generating Ableton Live Set…")
+            self.live_busy = BusyDialog(self, self.status.text())
             self.live_worker.start()
 
         def live_exported(self, path):
@@ -1238,6 +1825,8 @@ def main(*, on_ready=None):
             self.status.setText(f"Ableton Live Set saved at {path}")
 
         def enable_live_actions(self):
+            self.live_busy.accept()
+            self.live_busy.deleteLater()
             self.start.setEnabled(True)
             self.live_actions.setEnabled(True)
             self.queue.setEnabled(True)
@@ -1274,6 +1863,30 @@ def main(*, on_ready=None):
                 self.update_status()
             except (OSError,RuntimeError) as exc:
                 QMessageBox.warning(self,"Could not change transcription state",str(exc))
+        def cancel_transcription(self):
+            if self.worker is None:
+                return
+            if not self.worker.control.cancel():
+                if self.worker.control.paused:
+                    self.toggle_job_pause()
+                self.status.setText("Finishing the saved project…")
+                return
+            self.worker.requestInterruption()
+            self.cancel_job.setEnabled(False)
+            self.pause_job.setEnabled(False)
+            self.stop.setEnabled(False)
+            self.timer.stop()
+            self.started = 0.0
+            self.status.setText("Cancelling transcription…")
+
+        def job_failed(self, message):
+            if self.worker.control.cancelled:
+                self.timer.stop()
+                self.started = 0.0
+                self.status.setText("Transcription cancelled.")
+            else:
+                self.error(message)
+
         def stop_batch(self):
             if self.worker is not None:
                 self.worker.requestInterruption()
@@ -1292,7 +1905,7 @@ def main(*, on_ready=None):
                 return
             paths=self.stem_paths.get(name,())
             # Prefer the final stable location when the atomic publish has occurred.
-            path=next((p for p in reversed(paths) if p.is_file() and p.name==name+".wav"),None)
+            path=next((p for p in reversed(paths) if p.is_file() and p.stem==name and p.suffix in (".wav", ".mp3")),None)
             if path is None:
                 self.append_log("Stem location is being finalized or no longer available. Try Open output after saving.")
                 return
@@ -1308,6 +1921,8 @@ def main(*, on_ready=None):
             if status == "Running":
                 self.stem_paths = {}
                 self.preloader.begin(self.animation_lanes, self.animation_selected)
+            if status == "Not processed" and self.worker.control.cancelled and self.queue.item(index, 1).text() == "Running":
+                status = "Cancelled"
             self.queue.item(index, 1).setText(status)
             self.color_queue(index)
             if item is not None:
@@ -1330,7 +1945,8 @@ def main(*, on_ready=None):
                 self.open_saved_path(QUrl.fromLocalFile(str(path.absolute())))
         def batch_done(self, result):
             self.timer.stop(); self.started = 0.0
-            self.status.setText(("Batch stopped · " if result.skipped else "Batch finished · ") + result.summary())
+            prefix = "Batch cancelled · " if self.worker.control.cancelled else "Batch stopped · " if result.skipped else "Batch finished · "
+            self.status.setText(prefix + result.summary())
             self.progress.setValue(int(len(result.items)*100/result.total))
             self.open_batch.setEnabled(self.batch_output.is_dir())
             self.stop.setEnabled(False)
@@ -1339,6 +1955,11 @@ def main(*, on_ready=None):
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.batch_output)))
         def restore_results_view(self):
             self.preloader.stop()
+            self.cancel_job.hide()
+            self.pause_job.hide()
+            self.stop.hide()
+            self.progress.hide()
+            self.result_stack.setVisible(self.project is not None)
             self.pause_job.setEnabled(False)
             self.pause_job.setText("Pause transcription")
             self.paused_at=None
@@ -1349,6 +1970,7 @@ def main(*, on_ready=None):
             self.settings.show()
         def error(self, message):
             self.restore_results_view()
+            self.details.setChecked(True)
             self.status.setText("Transcription failed. See log.")
             self.append_log(message)
             self.timer.stop(); self.started = 0.0
@@ -1357,6 +1979,7 @@ def main(*, on_ready=None):
         def finished(self):
             self.restore_results_view()
             self.live_actions.setEnabled(True)
+            self.enable_project_actions(True)
             self.start.setEnabled(True); self.settings.setEnabled(True); self.panel.setEnabled(True)
             self.worker.deleteLater(); self.worker = None
             self.stop.setEnabled(False)
@@ -1376,7 +1999,7 @@ def main(*, on_ready=None):
                 event.ignore()
                 return
             if self.worker is not None and self.worker.isRunning():
-                QMessageBox.information(self, "Transcription running", "Resume any paused transcription and wait for it to finish before closing. In batch mode you can stop after the current file.")
+                QMessageBox.information(self, "Transcription running", "Wait for transcription to finish or click Cancel transcription before closing.")
                 event.ignore()
             else:
                 self.cancel_album_detection()
@@ -1385,9 +2008,11 @@ def main(*, on_ready=None):
                         QMessageBox.information(self,"Checking metadata","Please wait for the local metadata reader to finish.")
                         event.ignore()
                         return
+                self.preview.stop()
                 self.save_preferences()
                 event.accept()
-    app = QApplication(sys.argv)
+    # Cocoa falls back to argv[0] for an unbundled interpreter.
+    app = QApplication(["Stemulate", *sys.argv[1:]])
     app.setStyle("Fusion")
     app.setApplicationName("Stemulate")
     app.setApplicationDisplayName("Stemulate")

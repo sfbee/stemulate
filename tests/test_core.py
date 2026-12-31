@@ -115,6 +115,38 @@ class Core(unittest.TestCase):
                 self.assertEqual(analyze(cfg, mode)[1], {})
             self.assertFalse(cfg.output.exists())
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg unavailable")
+    def test_automatic_tuning_and_active_instruments(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            song = root / "song.wav"
+            silence(song)
+            silent = root / "silent.wav"
+            silence(silent)
+            bass = root / "bass.wav"
+            rate = 8000
+            time = np.arange(rate * 2) / rate
+            samples = (12000 * np.sin(2 * np.pi * 440 * 2**((26-69)/12) * time)).astype("<i2")
+            with wave.open(str(bass), "wb") as wav:
+                wav.setparams((1, 2, rate, 0, "NONE", ""))
+                wav.writeframes(samples.tobytes())
+            def separator(*args):
+                return {"bass": bass, "guitar": silent}, "cpu"
+            class Pitch:
+                def notes(self, name, path, tuning, *, sensitivity):
+                    self_tunings.append(tuning)
+                    return [Note(0, 1, 26, 80)]
+            self_tunings = []
+            cfg = Config(song, root / "out", auto_bass=True, auto_instruments=True,
+                         reuse_cache=False, limit_playable_range=True)
+            for automatic in (True, False):
+                cfg.auto_bass = automatic
+                project = transcribe(cfg, lambda _: None, separator=separator, pitch_factory=lambda *_: Pitch())
+                manifest = json.loads((project / "manifest.json").read_text())
+                self.assertEqual(manifest["selected_instruments"], ["bass"])
+                self.assertEqual(manifest["tracks"]["bass"]["notes"], int(automatic))
+            self.assertEqual(self_tunings, [(26, 33, 38, 43), BASS])
+
     def test_tuning_presets_and_manual_entry(self):
         for instrument, presets in (("guitar", GUITAR_PRESETS), ("bass", BASS_PRESETS)):
             for pitches in presets.values():
@@ -197,6 +229,18 @@ class Core(unittest.TestCase):
                  Note(.5, 1, 33, 80), Note(.5, 1, 45, 100)]
         result = single_note_bass(notes, audio, rate)
         self.assertEqual([(n.pitch, n.start, n.end) for n in result], [(33, 0, .5), (33, .5, 1)])
+
+    def test_bass_sustain_across_harmonic_changes_and_real_rest(self):
+        rate = 44100
+        time = np.arange(rate * 2) / rate
+        tone = np.sin(2*np.pi*55*time) + 1.5*np.sin(2*np.pi*110*time) + np.sin(2*np.pi*165*time)
+        tone[rate:rate+rate//4] = 0
+        notes = [Note(0, .32, 33, 70), Note(.35, .66, 45, 90), Note(.69, 1, 33, 80),
+                 Note(1.25, 2, 33, 80)]
+        result = single_note_bass(notes, tone, rate)
+        self.assertEqual([n.pitch for n in result], [33, 33])
+        self.assertAlmostEqual(result[0].end, 1, delta=.02)
+        self.assertAlmostEqual(result[1].start, 1.25, delta=.02)
 
     def test_fast_tom_rolls(self):
         rate = 22050

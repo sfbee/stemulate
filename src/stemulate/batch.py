@@ -74,12 +74,14 @@ def run_batch(config, files, log=print, *, progress=lambda *_: None,
                 last_pct = max(last_pct, int((index + max(0, min(pct, 100))/100)*100/total))
                 progress(last_pct, f"{prefix} · {stage}", None)
             else:
-                if message.startswith("MPS separation failed") and device == "auto":
+                if message.startswith(("MPS separation failed", "CUDA separation failed")) and device == "auto":
                     device = "cpu"
                 log(message)
         try:
             project = runner(replace(config, source=source, device=device), forward)
         except Exception as exc:
+            if stop_requested() and isinstance(exc, InterruptedError):
+                break
             error = str(exc) or type(exc).__name__
             item = BatchItem(source, error=error)
             log(f"{source.name}: failed — {error}")
