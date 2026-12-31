@@ -40,8 +40,10 @@ For a no-model core/test install (no transcription of non-silent pitched audio),
 1. Choose a local audio file (WAV, MP3, FLAC, AIFF, M4A, OGG or AAC) or a folder of already isolated stems.
 2. Pick an output folder (e.g. `/Volumes/beef stew/Stemulate`).
 3. Choose separation model: six stems (guitar/piano experimental) or standard four stems. Choose CPU if you encounter MPS issues.
-4. Set the song BPM if known (default 120), guitar/bass tuning (MIDI numbers low → high), and maximum fret. This BPM is MIDI metadata, not automatic beat detection; note onset times remain in seconds.
-5. Select the instruments to transcribe. Optionally select a custom drum map, a trusted external drum adapter, or an existing Groovee MIDI import folder.
+4. Enter the song BPM or select **Detect BPM automatically**. The BPM field supplies a fallback (default 120) when there is no clear pulse. Choose guitar and bass tuning presets or enter note names or MIDI numbers low → high. Set the maximum fret. The exported MIDI uses a constant tempo and preserves note timing in seconds. The CLI equivalent is `transcribe --auto-bpm --bpm 120`.
+5. Select the instruments to transcribe. Enable **Limit MIDI to playable range** to exclude guitar and bass pitches outside the configured strings and maximum fret. **Pitch sensitivity** defaults to Standard. Try Low to reduce unwanted notes or High to pick up quieter ones. The CLI equivalents are `--limit-playable-range` and `--pitch-sensitivity low`. Optionally select a custom drum map, a trusted external drum adapter, or an existing Groovee MIDI import folder.
+   **Single-note bass** is enabled by default. It uses the bass WAV to choose between overlapping detections and merges repeated pitches without a clear new attack. For chords or layered bass, disable it or use `--polyphonic-bass`.
+   Stemulate estimates a single major or minor key from the transcribed pitched notes. It displays the result and saves it in the project manifest and MIDI key signatures. Drum-only or ambiguous material can leave the key undetermined.
 6. Stem cache is on by default: matching source bytes and separation model reuse verified local WAV stems from the output folder's hidden .stemulate-cache directory. Uncheck the cache to force a fresh separation. All stems remain in the project, even if you select only some for MIDI/tab.
 7. Click **Transcribe**. The desktop stays responsive; progress is stage-based and indeterminate. Current release has no mid-job cancellation; wait for completion. Click **Open output** to find the exports.
 
@@ -127,13 +129,13 @@ See [integrations](docs/INTEGRATIONS.md) for drum-map JSON and the external mode
 | FFmpeg PCM conversion and project manifest | Implemented; tested |
 | Demucs four/six-stem separation and MPS → CPU retry | Adapter implemented; actual model inference not tested here |
 | Basic Pitch instrument-specific frequency/threshold profiles | Implemented; real ONNX load and silence inference tested |
-| Default drum detection (kick, snare, closed hat) | Experimental onset/spectral estimator, not a trained model |
+| Default drum detection (kick, snare, three tom ranges, closed/open hat, crash, ride) | Experimental multiband onset and decay estimator |
 | External dedicated drum transcription model | Configured JSON/argv interface; no bundled trained drum model |
 | Groovee file copy | Implemented; test passes |
 | Ableton manual MIDI import | Implemented as standard MIDI export; Live not tested |
 | Ableton MCP stdio discovery/call | Optional generic CLI adapter; live server not tested |
 | Synchronized song-section WAV/MIDI export | Experimental CLI; energy/constant-grid candidates and manual markers; Live not tested |
-| Automatic beat/tempo/key and semantic section recognition, multi-guitar identification, Guitar Pro/MusicXML export, embedded playback | Not implemented |
+| Automatic downbeat and semantic section recognition, multi-guitar identification, Guitar Pro/MusicXML export, embedded playback | Not implemented |
 
 The six-source model is upstream experimental; piano and isolated guitar may be poor. Basic Pitch is instrument-agnostic: profiles tailor detection thresholds/ranges but are not separately trained models. Distortion, layered chords, bleed, transients, unusual tunings and polyphonic drums are difficult. Tabs approximate fingering; validate by ear. No claims of note accuracy on real songs have been made.
 

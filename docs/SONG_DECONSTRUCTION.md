@@ -112,22 +112,39 @@ by instrument. All paths are relative to the export directory.
 
 ## Audition in Ableton Live
 
-1. Create one audio track per available instrument in a new Live set and
-   set Live to the export BPM.
-2. In Session View, name scenes after the numbered section folders. Drag
-   each WAV into its corresponding instrument track and scene.
-3. Initially disable Warp to verify original timing; check each clip's
-   loop/start/end markers before enabling looping or stretching.
-4. Create separate MIDI tracks for editable instruments if wanted. Drag the
+In **Deconstruct song**, choose a project or WAV stem folder and set the tempo
+and split method. Use **Browse** beside **Output folder** to select a location.
+Stemulate suggests a new `section-clips` folder inside that location. Select
+**Export Ableton Live Set** to generate the clips and set together, then
+**Open Live Set** to launch the file. To reuse existing clips, browse to the
+folder containing their `arrangement.json`.
+
+Choose **MIDI clips only** under **Ableton Live Set** to create
+`Stemulate-MIDI.als`. Live gets one MIDI track per instrument with section
+MIDI files and one scene per section. The notes are embedded in the set.
+Assign an instrument to each track in Live to hear it. For a project with
+only WAV stems, transcribe the instruments first to generate MIDI clips.
+
+```bash
+stemulate-cli ableton-set "/path/to/section-clips"
+stemulate-cli ableton-set "/path/to/section-clips" --midi
+```
+
+Stemulate uses the blank template from a standard Live 12 installation. For a
+custom installation, select `DefaultLiveSet.als` when prompted or pass its
+path with `--template` on the command line.
+
+Open `Stemulate.als` in Live 12 and switch to Session View. The set uses the
+export BPM, one audio track per instrument and one named scene per section.
+Keep the set beside the numbered WAV folders. Repeat exports use numbered
+filenames. Each clip plays once with Warp disabled to preserve its timing.
+
+1. Create separate MIDI tracks for editable instruments if wanted. Drag the
    corresponding MID into the matching scene, assign Drum Rack/Superior
    Drummer or another instrument, and check note mapping and clip length.
    For drum replacement, mute the original drum audio.
-5. Launch a scene to audition its aligned instrument clips. The arrangement
+2. Launch a scene to audition its aligned instrument clips. The arrangement
    manifest also provides exact offsets for manual Arrangement View placement.
-
-No Live project file or automatic clip loading is implemented. The
-manifest provides a clear contract for a later Live Object Model or MCP
-adapter; verify the actual server tools and Live behaviors first.
 
 ## Validation and next work
 

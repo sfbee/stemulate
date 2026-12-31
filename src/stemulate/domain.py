@@ -42,8 +42,18 @@ class Config:
     groovee_dir: Path | None = None
     instruments: tuple[str, ...] = STEMS
     reuse_cache: bool = True
+    stem_format: str = "both"
+    auto_bpm: bool = False
+    limit_playable_range: bool = False
+    pitch_sensitivity: str = "standard"
+    single_note_bass: bool = True
+    split_sections: bool = False
 
     def validate(self):
+        if self.pitch_sensitivity not in ("low", "standard", "high"):
+            raise ValueError("Choose low, standard or high pitch sensitivity.")
+        if self.stem_format not in ("wav", "midi", "both"):
+            raise ValueError("Choose WAV, MIDI or both.")
         if not self.instruments or len(set(self.instruments)) != len(self.instruments) or set(self.instruments) - set(STEMS):
             raise ValueError("Select at least one valid instrument.")
         if not self.source.exists():

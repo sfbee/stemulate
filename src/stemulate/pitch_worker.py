@@ -43,11 +43,14 @@ def cpu_model():
         sess_options=options, providers=["CPUExecutionProvider"])
     return model
 
-def infer(name, input_file, tuning, seconds):
+def infer(name, input_file, tuning, seconds, sensitivity="standard"):
     from basic_pitch.inference import predict
     print("Loading bundled Basic Pitch ONNX CPU model.", flush=True)
     model = cpu_model()
     low, high, onset, frame, minimum = PROFILES[name]
+    adjustment = {"low": .10, "standard": 0, "high": -.10}[sensitivity]
+    onset += adjustment
+    frame += adjustment
     if tuning:
         low = min(low, min(tuning))
     def hz(p): return 440 * 2 ** ((p - 69) / 12)
@@ -75,7 +78,8 @@ def infer(name, input_file, tuning, seconds):
 def main():
     request, response = map(Path, sys.argv[1:])
     spec = json.loads(request.read_text())
-    notes = infer(spec["stem"], Path(spec["audio"]), spec["tuning"], spec["window_seconds"])
+    notes = infer(spec["stem"], Path(spec["audio"]), spec["tuning"], spec["window_seconds"],
+                  spec.get("sensitivity", "standard"))
     response.write_text(json.dumps([asdict(n) for n in notes]))
 
 if __name__ == "__main__":

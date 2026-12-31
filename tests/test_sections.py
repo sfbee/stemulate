@@ -1,5 +1,7 @@
 """Synthetic, nonmusical fixtures for song-section clip export."""
 import csv
+import gzip
+import xml.etree.ElementTree as ET
 import json
 from pathlib import Path
 import tempfile
@@ -9,6 +11,7 @@ import wave
 import numpy as np
 
 from stemulate.cli import main
+from stemulate.ableton import export_ableton_set, export_project_set
 from stemulate.domain import Note
 from stemulate.midi import write_midi
 from stemulate.sections import export_sections
@@ -57,6 +60,84 @@ class SectionExport(unittest.TestCase):
         write_wav(self.root / "stems" / "vocals.wav", np.zeros(frames))
         events(self.root, "bass", [(1.5, 2.5, 41, 93), (2, 2.7, 44, 75), (3.9, 4.3, 45, 80)])
         events(self.root, "drums", [(1.9, 2.2, 36, 90), (2, 2.2, 38, 80)])
+
+    def test_midi_folder_without_wavs(self):
+        folder = self.root / "midi"
+        folder.mkdir()
+        write_midi(folder / "bass.mid", {"bass": [Note(1, 2, 40, 80)]}, 120, duration_seconds=10)
+        output = export_sections(folder, bpm=120, live_midi=True)
+        data = json.loads((output / "arrangement.json").read_text())
+        self.assertEqual(data["method"], "midi-contrast")
+        self.assertEqual(data["sections"][-1]["end_seconds"], 10)
+        self.assertFalse(list(output.rglob("*.wav")))
+        self.assertTrue(list(output.rglob("bass.mid")))
+
+    def test_midi_live_set_embeds_section_notes_without_wavs(self):
+        manifest = json.loads((self.root / "manifest.json").read_text())
+        manifest["key"] = {"name": "F minor", "root": 5, "mode": "minor"}
+        (self.root / "manifest.json").write_text(json.dumps(manifest))
+        folder = export_sections(self.root, bars_per_clip=1)
+        for wav in folder.rglob("*.wav"):
+            wav.unlink()
+        template = self.root / "blank.als"
+        with gzip.open(template, "wb") as stream:
+            stream.write(b"""<Ableton MinorVersion="12.0"><LiveSet>
+            <ScaleInformation><Root Value="0"/><Name Value="0"/></ScaleInformation>
+            <NextPointeeId Value="10"/><HighlightedTrackIndex Value="0"/>
+            <MainTrack><DeviceChain><Mixer><Tempo><Manual Value="120"/>
+            <AutomationTarget Id="1"/></Tempo></Mixer></DeviceChain></MainTrack>
+            <Scenes><Scene><Name/><Tempo/><FollowAction/></Scene></Scenes>
+            <Tracks><MidiTrack><Name><UserName/><EffectiveName/></Name><Color/>
+            <DeviceChain><MainSequencer><MidiControllers><ControllerTargets.0 Id="3"/>
+            </MidiControllers><ClipSlotList><ClipSlot><ClipSlot><Value/>
+            </ClipSlot></ClipSlot></ClipSlotList></MainSequencer></DeviceChain>
+            </MidiTrack></Tracks></LiveSet></Ableton>""")
+        output = export_ableton_set(folder, template=template, midi=True)
+        with gzip.open(output) as stream:
+            root = ET.parse(stream)
+        self.assertFalse(root.findall(".//SampleRef"))
+        tracks = root.findall(".//MidiTrack")
+        ids = [t.find(".//ControllerTargets.0").get("Id") for t in tracks]
+        self.assertEqual(len(set(ids)), len(tracks))
+        self.assertEqual([t.find("Name/UserName").get("Value") for t in tracks], ["drums", "bass"])
+        clips = tracks[1].findall(".//MidiClip")
+        self.assertEqual(len(clips), 5)
+        for scale in [root.find("LiveSet/ScaleInformation"), *(clip.find("ScaleInformation") for clip in clips)]:
+            self.assertEqual((scale.find("Root").get("Value"), scale.find("Name").get("Value")), ("5", "1"))
+        self.assertEqual(tracks[0].find(".//MidiClip/IsInKey").get("Value"), "false")
+        self.assertFalse(tracks[0].findall(".//MidiClip/ScaleInformation"))
+        event = clips[0].find(".//MidiNoteEvent")
+        self.assertEqual((event.get("Time"), event.get("Duration"), event.get("Velocity")),
+                         ("3.0", "1.0", "93"))
+        self.assertAlmostEqual(float(clips[-1].find("CurrentEnd").get("Value")), 137 / RATE * 2)
+
+    def test_project_set_uses_saved_layout(self):
+        template = self.root / "blank.als"
+        with gzip.open(template, "wb") as stream:
+            stream.write(b"""<Ableton MinorVersion="12.0"><LiveSet>
+            <NextPointeeId Value="10"/><HighlightedTrackIndex Value="0"/>
+            <MainTrack><DeviceChain><Mixer><Tempo><Manual Value="120"/>
+            <AutomationTarget Id="1"/></Tempo></Mixer></DeviceChain></MainTrack>
+            <Scenes><Scene><Name/><Tempo/><FollowAction/></Scene></Scenes>
+            <Tracks><AudioTrack><Name><UserName/><EffectiveName/></Name><Color/>
+            <DeviceChain><MainSequencer><ClipSlotList><ClipSlot><ClipSlot><Value/>
+            </ClipSlot></ClipSlot></ClipSlotList></MainSequencer></DeviceChain>
+            </AudioTrack></Tracks></LiveSet></Ableton>""")
+        manifest = {"bpm": 120, "tracks": {"bass": {"stem": "stems/bass.wav"}}}
+        (self.root / "manifest.json").write_text(json.dumps(manifest))
+        whole = export_project_set(self.root, template=template)
+        with gzip.open(whole) as stream:
+            root = ET.parse(stream)
+        self.assertEqual(root.find(".//Scene/Name").get("Value"), "Whole song")
+        self.assertEqual(len(root.findall(".//AudioClip")), 1)
+        self.assertEqual(root.find(".//FileRef/Path").get("Value"), str((self.root / "stems/bass.wav").resolve()))
+        manifest["split_sections"] = True
+        (self.root / "manifest.json").write_text(json.dumps(manifest))
+        export_sections(self.root, bars_per_clip=1, instruments=["bass"])
+        split = export_project_set(self.root, template=template)
+        with gzip.open(split) as stream:
+            root = ET.parse(stream)
+        self.assertEqual(len(root.findall(".//AudioClip")), 5)
 
     def test_manual_sample_exact_audio_and_midi(self):
         markers = self.root / "markers.json"

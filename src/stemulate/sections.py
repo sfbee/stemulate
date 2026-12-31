@@ -14,7 +14,7 @@ import wave
 import numpy as np
 
 from .domain import Note, STEMS
-from .midi import write_midi
+from .midi import read_section_midi, write_midi
 
 
 @dataclass(frozen=True)
@@ -149,16 +149,30 @@ def manual_sections(path, frames, rate, bpm):
     return [Section(name, a, b) for name, a, b in zip(names, starts, starts[1:] + [frames])]
 
 
-def plan_sections(stems, bpm, markers=None, bars_per_clip=None):
-    stem = next(iter(stems.values()))
+def plan_sections(stems, bpm, markers=None, bars_per_clip=None, *, midi_notes=None):
+    if midi_notes is None:
+        stem = next(iter(stems.values()))
+        frames, rate = stem.frames, stem.rate
+    else:
+        frames, rate, notes = midi_notes
     if markers is not None:
-        return manual_sections(Path(markers), stem.frames, stem.rate, bpm), "manual"
-    grid = bar_grid(stem.frames, stem.rate, bpm)
+        return manual_sections(Path(markers), frames, rate, bpm), "manual"
+    grid = bar_grid(frames, rate, bpm)
     if bars_per_clip is not None:
         if type(bars_per_clip) is not int or bars_per_clip < 1:
             raise ValueError("Bars per clip must be a positive integer.")
         boundaries = list(range(0, len(grid) - 1, bars_per_clip)) + [len(grid) - 1]
         mode = "fixed-bars"
+    elif midi_notes is not None:
+        # Compare per-instrument note activity across bars without audio.
+        activity = np.zeros((len(grid) - 1, len(notes)))
+        for col, track in enumerate(notes.values()):
+            for note in track:
+                row = np.searchsorted(grid, note.start * rate, side="right") - 1
+                if row < len(activity):
+                    activity[row, col] += note.velocity / 127
+        boundaries = contrast_boundaries(np.log1p(activity))
+        mode = "midi-contrast"
     else:
         boundaries = contrast_boundaries(bar_energies(stems, grid))
         mode = "energy-contrast"
@@ -171,7 +185,7 @@ def load_notes(project, names, manifest):
     for name in names:
         path = project / "events" / f"{name}.csv"
         if not path.is_file():
-            if name in manifest.get("tracks", {}):
+            if manifest.get("stem_format") != "wav" and name in manifest.get("tracks", {}):
                 raise ValueError(f"Missing event CSV for transcribed {name}: {path}")
             continue
         with path.open(newline="", encoding="utf-8") as stream:
@@ -206,7 +220,33 @@ def slice_wav(stem, section, destination):
             remaining -= count
 
 
-def export_sections(project, *, output=None, bpm=None, markers=None, bars_per_clip=None):
+def next_section_folder(parent):
+    folder = parent / "section-clips"
+    number = 1
+    while folder.exists():
+        number += 1
+        folder = parent / f"section-clips-{number}"
+    return folder
+
+
+def midi_source(folder):
+    notes = {}
+    duration = 0
+    for name in STEMS:
+        path = folder / f"{name}.mid"
+        if not path.is_file():
+            continue
+        events, seconds, tempo = read_section_midi(path)
+        notes[name] = [Note(n.start * 60 / tempo, n.end * 60 / tempo, n.pitch, n.velocity)
+                       for n in events]
+        duration = max(duration, seconds)
+    if not notes or duration <= 0:
+        raise ValueError("Choose a folder containing named Stemulate MIDI stems.")
+    return notes, duration
+
+
+def export_sections(project, *, output=None, bpm=None, markers=None, bars_per_clip=None,
+                    live_template=None, live_midi=False, instruments=None):
     """Export a new scene-oriented directory atomically; never overwrite originals."""
     project = Path(project).expanduser().resolve()
     if not project.is_dir():
@@ -216,7 +256,10 @@ def export_sections(project, *, output=None, bpm=None, markers=None, bars_per_cl
     output = Path(output).expanduser().resolve() if output is not None else project / "section-clips"
     if output.exists():
         raise FileExistsError(f"Output already exists: {output}. Choose a new --output.")
+    midi_folder = project / "midi" if (project / "midi").is_dir() else project
     manifest_path = project / "manifest.json"
+    if project.name == "midi" and (project.parent / "manifest.json").is_file():
+        manifest_path = project.parent / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
     if not isinstance(manifest, dict) or not isinstance(manifest.get("tracks", {}), dict):
         raise ValueError("Expected a Stemulate manifest object with a track mapping.")
@@ -226,10 +269,30 @@ def export_sections(project, *, output=None, bpm=None, markers=None, bars_per_cl
         raise ValueError("Supply --bpm (20–300) or a project with a valid manifest BPM.")
     bpm = float(bpm)
     beats_per_second = 1_000_000 / round(60_000_000 / bpm)
-    stems = inspect_stems(project)
-    rate = next(iter(stems.values())).rate
-    notes = load_notes(project, stems, manifest)
-    sections, mode = plan_sections(stems, bpm, markers, bars_per_clip)
+    midi_only = live_midi or manifest.get("stem_format") == "midi" or midi_folder == project and any(
+        (project / f"{name}.mid").is_file() for name in STEMS)
+    if midi_only and any((midi_folder / f"{name}.mid").is_file() for name in STEMS):
+        notes, duration = midi_source(midi_folder)
+        if instruments is not None:
+            notes = {name: notes[name] for name in instruments}
+        for name in notes:
+            duration = max(duration, manifest.get("tracks", {}).get(name, {}).get("duration_seconds", 0))
+        rate = 1_000_000
+        frames = round(duration * rate)
+        stems = {}
+        sections, mode = plan_sections(stems, bpm, markers, bars_per_clip, midi_notes=(frames, rate, notes))
+    else:
+        stems = inspect_stems(project)
+        if instruments is not None:
+            stems = {name: stems[name] for name in instruments}
+        first = next(iter(stems.values()))
+        rate, frames = first.rate, first.frames
+        notes = load_notes(project, stems, manifest)
+        sections, mode = plan_sections(stems, bpm, markers, bars_per_clip)
+        if midi_only:
+            if not notes:
+                raise ValueError("No MIDI notes found. Transcribe the stems before exporting MIDI clips.")
+            stems = {}
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".stemulate-sections-", dir=output.parent) as temp:
         stage = Path(temp) / "sections"
@@ -237,30 +300,34 @@ def export_sections(project, *, output=None, bpm=None, markers=None, bars_per_cl
         arrangement = {
             "schema_version": 1, "source_name": manifest.get("source_name", project.name),
             "bpm": bpm, "time_signature": [4, 4], "sample_rate": rate,
-            "duration_frames": next(iter(stems.values())).frames,
-            "method": mode, "instruments": list(stems), "sections": [],
+            "key": manifest.get("key"),
+            "duration_frames": frames,
+            "method": mode, "instruments": list(stems or notes), "sections": [],
             "warnings": [
                 "Constant 4/4 tempo grid assumes the first downbeat is at zero. "
                 "Automatic boundaries are suggestions, not verse/chorus recognition.",
-                "Audio is unwarped, sample-exact PCM. Verify clip length and Warp settings in Live.",
-                "MIDI is sliced from existing event CSVs; pitched notes crossing boundaries are retriggered "
+                "MIDI is sliced from existing notes; pitched notes crossing boundaries are retriggered "
                 "at the next clip start; drum tails are not retriggered.",
             ],
         }
+        if stems:
+            arrangement["warnings"].append("Audio is unwarped, sample-exact PCM. Verify clip length and Warp settings in Live.")
         for index, section in enumerate(sections, 1):
             slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", section.name).strip("-")[:64] or "section"
             folder = stage / f"{index:03d}-{slug}"
             folder.mkdir()
             duration = (section.end - section.start) / rate
             clips = {}
-            for name, stem in stems.items():
-                wav = folder / f"{name}.wav"
-                slice_wav(stem, section, wav)
-                clip = {"audio": wav.relative_to(stage).as_posix()}
+            for name in stems or notes:
+                clip = {}
+                if name in stems:
+                    wav = folder / f"{name}.wav"
+                    slice_wav(stems[name], section, wav)
+                    clip["audio"] = wav.relative_to(stage).as_posix()
                 if name in notes:
                     midi = folder / f"{name}.mid"
                     write_midi(midi, {name: slice_notes(notes[name], section, rate, drums=name == "drums")},
-                               bpm, duration_seconds=duration)
+                               bpm, duration_seconds=duration, key=arrangement["key"])
                     clip["midi"] = midi.relative_to(stage).as_posix()
                 clips[name] = clip
             arrangement["sections"].append({
@@ -276,6 +343,9 @@ def export_sections(project, *, output=None, bpm=None, markers=None, bars_per_cl
         # Reusable suggestions: rename/move these and export again to a new folder.
         editable = [{"name": s.name, "start_seconds": s.start / rate} for s in sections]
         (stage / "markers.json").write_text(json.dumps(editable, indent=2) + "\n", encoding="utf-8")
+        if live_template is not None:
+            from .ableton import export_ableton_set
+            export_ableton_set(stage, template=live_template, published_folder=output, midi=live_midi)
         if output.exists():
             raise FileExistsError(f"Output already exists: {output}")
         stage.rename(output)

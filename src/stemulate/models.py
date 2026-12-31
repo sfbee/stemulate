@@ -97,7 +97,7 @@ class PitchEngine:
         self.log = log
         self.using_cpu = True
 
-    def notes(self, name, path, tuning=None):
+    def notes(self, name, path, tuning=None, *, sensitivity="standard"):
         import tempfile
         from .process import run_child, ChildFailure
         # Avoid oversubscribing native BLAS/Numba thread pools on long recordings.
@@ -110,7 +110,8 @@ class PitchEngine:
             response = Path(folder) / "response.json"
             for seconds, retry in ((45, False), (10, True)):
                 request.write_text(json.dumps({"stem": name, "audio": str(path.resolve()),
-                                               "tuning": tuning, "window_seconds": seconds}))
+                                               "tuning": tuning, "sensitivity": sensitivity,
+                                               "window_seconds": seconds}))
                 if retry:
                     response.unlink(missing_ok=True)
                     # Bypass native LLVM/Numba JIT on machines where it fails.
@@ -139,36 +140,254 @@ def drum_mapping(path):
         mapping.update(custom)
     return mapping
 
+def single_note_bass(notes, data, rate):
+    """Resolve overlapping bass detections using their harmonic support in the WAV."""
+    if not notes or len(data) == 0:
+        return []
+    hop = max(1, round(rate * .025))
+    size = round(rate * .12)
+    fft_size = 1 << (size * 2 - 1).bit_length()
+    frames = np.lib.stride_tricks.sliding_window_view(np.pad(data, size // 2), size)[::hop]
+    pitches = sorted({n.pitch for n in notes})
+    columns = {pitch: i for i, pitch in enumerate(pitches)}
+    frequencies = 440 * 2 ** ((np.array(pitches) - 69) / 12)
+    bins = np.rint(frequencies[:, None] * np.arange(1, 7) * fft_size / rate).astype(int)
+    bins = np.minimum(bins, fft_size // 2)
+    weights = np.array([1, .95, .85, .7, .55, .4])
+    scores = np.empty((len(frames), len(pitches)))
+    window = np.hanning(size)
+    for start in range(0, len(frames), 128):
+        spectrum = np.abs(np.fft.rfft(frames[start:start+128] * window, n=fft_size))
+        scores[start:start+len(spectrum)] = spectrum[:, bins] @ weights
+
+    # Only consider pitches Basic Pitch detected in each window.
+    step = hop / rate
+    choices = np.full(len(frames), -1, dtype=int)
+    best = np.full(len(frames), -1.0)
+    for index, note in enumerate(notes):
+        start = round(note.start / step)
+        end = max(start + 1, round(note.end / step))
+        part = slice(start, end)
+        strength = scores[part, columns[note.pitch]] * (1 + note.velocity / 256)
+        better = strength > best[part]
+        best[part][better] = strength[better]
+        choices[part][better] = index
+
+    result = []
+    changes = np.flatnonzero(np.diff(choices)) + 1
+    for start, end in zip(np.r_[0, changes], np.r_[changes, len(choices)]):
+        index = choices[start]
+        if index < 0:
+            continue
+        note = notes[index]
+        a = note.start if start == round(note.start / step) else start * step
+        b = note.end if end == round(note.end / step) else end * step
+        if result:
+            a = max(a, result[-1].end)
+        if b - a < .06:
+            continue
+        # A new pluck can have the same pitch. Preserve a repeat with a
+        # clear attack rather than tying all adjacent notes together.
+        if result and result[-1].pitch == note.pitch and a - result[-1].end < .045:
+            onset = round(a * rate)
+            width = max(1, round(.025 * rate))
+            before = data[max(0, onset-width):onset]
+            after = data[onset:onset+width]
+            if np.linalg.norm(after) > 1.4 * np.linalg.norm(before):
+                result.append(Note(a, b, note.pitch, note.velocity))
+                continue
+            last = result[-1]
+            result[-1] = Note(last.start, b, last.pitch, max(last.velocity, note.velocity))
+        else:
+            result.append(Note(a, b, note.pitch, note.velocity))
+    return result
+
+
+def estimate_key(tracks):
+    weights = np.zeros(12)
+    for name, notes in tracks.items():
+        if name == "drums":
+            continue
+        for note in notes:
+            weights[note.pitch % 12] += (note.end - note.start) * note.velocity
+    return key_from_weights(weights)
+
+
+def key_from_weights(weights):
+    """Match pitch classes against Krumhansl–Kessler profiles."""
+    if np.count_nonzero(weights) < 3 or np.ptp(weights) == 0:
+        return None
+    profiles = {
+        "major": [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
+        "minor": [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
+    }
+    scores = []
+    for mode, profile in profiles.items():
+        for root in range(12):
+            score = np.corrcoef(weights, np.roll(profile, root))[0, 1]
+            scores.append((score, root, mode))
+    scores.sort(reverse=True)
+    best, root, mode = scores[0]
+    if not np.isfinite(best) or best < .5 or best - scores[1][0] < .05:
+        return None
+    names = ("C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B")
+    if mode == "minor":
+        names = ("C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B")
+    return {"root": root, "mode": mode, "name": f"{names[root]} {mode}"}
+
+
+def estimate_bpm(data, rate):
+    """Estimate a constant pulse from recurring spectral changes."""
+    if len(data) < 3 * rate or np.max(np.abs(data)) < 1e-4:
+        return None
+    hop = round(rate / 100)
+    frames = np.lib.stride_tricks.sliding_window_view(data, 1024)[::hop]
+    window = np.hanning(1024)
+    flux = np.empty(len(frames))
+    previous = np.zeros(513)
+    for start in range(0, len(frames), 1024):
+        block = frames[start:start+1024]
+        spectrum = np.log1p(np.abs(np.fft.rfft(block * window)))
+        change = np.diff(spectrum, axis=0, prepend=previous[None, :])
+        flux[start:start+len(block)] = np.maximum(change, 0).sum(axis=1)
+        previous = spectrum[-1]
+    flux = np.maximum(0, flux - np.median(flux))
+    flux -= flux.mean()
+    power = np.dot(flux, flux)
+    if power < 1e-6:
+        return None
+    # Compare the beat against its neighbors and multiples to reduce octave errors.
+    ac = np.fft.irfft(np.abs(np.fft.rfft(flux, n=2*len(flux)))**2) / power
+    lags = np.arange(round(60*rate/hop/220), round(60*rate/hop/55)+1)
+    tempos = 60 * rate / hop / lags
+    # Allow one analysis frame of jitter at each repetition.
+    nearby = np.maximum.reduce([ac[lags + offset] for offset in (-1, 0, 1)])
+    double = np.maximum.reduce([ac[2*lags + offset] for offset in (-1, 0, 1)])
+    score = nearby + .5 * double
+    score *= np.exp(-.5 * (np.log2(tempos/120) / 1.1)**2)
+    peak = int(np.argmax(score))
+    lag = int(lags[peak] + np.argmax(ac[lags[peak]-1:lags[peak]+2]) - 1)
+    if ac[lag] < .12 or score[peak] < .15:
+        return None
+    left, center, right = ac[lag-1:lag+2]
+    if center > max(left, right):
+        lag += .5 * (left-right) / (left-2*center+right)
+    return round(60 * rate / hop / lag, 2)
+
+
+def _drum_peaks(strength, hop_seconds, spacing=.085):
+    """Pick the strongest attack in each short, instrument-specific window."""
+    threshold = max(float(np.percentile(strength, 95)) * .55, float(strength.max()) * .12, .01)
+    peaks = np.flatnonzero((strength[1:-1] >= threshold)
+                           & (strength[1:-1] > strength[:-2])
+                           & (strength[1:-1] >= strength[2:])) + 1
+    selected = []
+    for index in peaks:
+        if selected and (index - selected[-1]) * hop_seconds < spacing:
+            if strength[index] > strength[selected[-1]]:
+                selected[-1] = index
+        else:
+            selected.append(index)
+    return selected
+
+
 def estimate_drums(data, rate, mapping):
-    """Experimental spectral-flux detector; at most one class per onset."""
+    """Estimate drum and metal attacks separately so simultaneous hits can coexist."""
     if len(data) < 1024 or float(np.max(np.abs(data))) < 1e-4:
         return []
     size, hop = 1024, 256
-    frames = np.lib.stride_tricks.sliding_window_view(np.pad(data, (size//2, size//2)), size)[::hop]
+    step = hop / rate
+    frames = np.lib.stride_tricks.sliding_window_view(np.pad(data, size // 2), size)[::hop]
     window = np.hanning(size)
-    # Block the FFT to bound temporary memory on longer files.
-    spec = np.empty((len(frames), size//2+1), dtype=np.float32)
-    for offset in range(0, len(frames), 2048):
-        spec[offset:offset+2048] = np.abs(np.fft.rfft(frames[offset:offset+2048] * window))
-    flux = np.maximum(0, np.diff(np.log1p(spec), axis=0, prepend=0)).sum(axis=1)
-    threshold = max(float(np.median(flux) + 3 * np.median(np.abs(flux - np.median(flux)))),
-                    float(np.max(flux)) * .11, .01)
     freqs = np.fft.rfftfreq(size, 1/rate)
-    notes, last = [], -1.
-    peak_flux = max(float(flux.max()), 1e-8)
-    for i in range(1, len(flux)-1):
-        t = i*hop/rate
-        if flux[i] < threshold or flux[i] < max(flux[i-1], flux[i+1]) or t-last < .055 or t >= len(data)/rate:
+    bands = [(30, 95), (95, 320), (320, 1500), (1500, 4200), (4200, rate / 2)]
+    masks = [(freqs >= lo) & (freqs < hi) for lo, hi in bands]
+    levels = np.empty((len(frames), len(bands)))
+    tom_attack = np.zeros(len(frames))
+    previous = np.zeros((2, masks[1].sum()), dtype=complex)
+    resonance = np.empty(len(frames))
+    for start in range(0, len(frames), 1024):
+        fft = np.fft.rfft(frames[start:start+1024] * window)
+        spectrum = np.abs(fft)
+        rows = slice(start, start + len(spectrum))
+        # Predict the phase of ringing partials and measure new energy
+        # against it. A new strike can cancel an existing tom's tail.
+        partials = np.vstack((previous, fft[:, masks[1]]))
+        expected = partials[1:-1] * np.exp(1j * np.angle(partials[1:-1] * partials[:-2].conj()))
+        tom_attack[rows] = np.linalg.norm(partials[2:] - expected, axis=1)
+        previous = partials[-2:]
+        for col, mask in enumerate(masks):
+            levels[rows, col] = np.linalg.norm(spectrum[:, mask], axis=1)
+        resonance[rows] = freqs[masks[1]][np.argmax(spectrum[:, masks[1]], axis=1)]
+    low, body, mid, upper, metal = levels.T
+    delay = max(1, round(.035 / step))
+    def attack(signal):
+        return np.maximum(0, signal - np.pad(signal[:-delay], (delay, 0)))
+
+    def tail(signal, index, start, end):
+        part = signal[index+round(start/step):index+round(end/step)]
+        return float(np.median(part)) if len(part) else 0
+
+    notes = []
+    def add(index, kind, strength, duration=.09):
+        t = index * step
+        if t < len(data) / rate:
+            velocity = min(127, round(25 + 102 * strength[index] / strength.max()))
+            notes.append(Note(t, min(t + duration, len(data)/rate), mapping[kind], velocity))
+
+    drum = attack(low + body + .6 * mid)
+    drum *= np.minimum(1, (low + body + mid) / np.maximum(1e-8, metal + upper))
+    hits = _drum_peaks(drum, step)
+    candidates = {}
+    for i in _drum_peaks(tom_attack, step, .030):
+        j = min(i + 1, len(body) - 1)
+        if body[j] < 3 * (mid[j] + upper[j]) or low[j] > .65 * body[j]:
             continue
-        energy = spec[i]**2
-        total = float(energy.sum()) + 1e-12
-        low = float(energy[freqs < 180].sum())/total
-        high = float(energy[freqs > 4500].sum())/total
-        kind = "kick" if low > .50 else "closed_hat" if high > .42 else "snare"
-        velocity = max(1, min(127, round(25 + 102 * flux[i]/peak_flux)))
-        notes.append(Note(t, min(t+.09, len(data)/rate), mapping[kind], velocity))
-        last = t
-    return notes
+        if tail(body, j, .025, .05) < .1 * body[j]:
+            continue
+        pitch = resonance[j]
+        candidates[i] = "low_tom" if pitch < 135 else "mid_tom" if pitch < 190 else "high_tom"
+    # Only relax the normal spacing for a run of resonant attacks.
+    toms = {}
+    for first, second in zip(candidates, list(candidates)[1:]):
+        if (second - first) * step < .085:
+            toms[first] = candidates[first]
+            toms[second] = candidates[second]
+    for i, kind in toms.items():
+        add(i, kind, tom_attack, duration=.025)
+    for i in hits:
+        if any(abs(i - tom) * step < .045 for tom in toms):
+            continue
+        if low[i] > .65 * body[i]:
+            kind = "kick"
+        elif body[i] > 3.5 * (mid[i] + upper[i]) and tail(body, i, .06, .12) > .25 * body[i]:
+            pitch = resonance[i]
+            kind = "low_tom" if pitch < 135 else "mid_tom" if pitch < 190 else "high_tom"
+        else:
+            kind = "snare"
+        add(i, kind, drum)
+
+    brightness = metal + .45 * upper
+    bright = attack(brightness)
+    loud = np.percentile(metal, 95)
+    for i in _drum_peaks(bright, step):
+        peak = brightness[i]
+        if peak < .05 * (body[i] + low[i]) or peak < .01 * brightness.max():
+            continue
+        sustain = tail(brightness, i, .10, .16) / max(peak, 1e-8)
+        ringing = tail(brightness, i, .24, .32) / max(peak, 1e-8)
+        # Snare wires have a bright attack but usually decay quickly.
+        if any(abs(i - hit) * step < .045 and body[hit] > low[hit] for hit in hits):
+            if sustain < .55 and ringing < .4:
+                continue
+        if ringing > .35 and sustain > .5:
+            kind = "crash" if peak > loud else "ride"
+        elif sustain > .35:
+            kind = "open_hat"
+        else:
+            kind = "closed_hat"
+        add(i, kind, bright)
+    return sorted(notes, key=lambda n: (n.start, n.pitch))
 
 def adapter_drums(config_path, wav, mapping):
     """A trusted, user-configured argv adapter accepts a local WAV and returns JSON events."""

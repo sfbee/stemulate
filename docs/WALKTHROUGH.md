@@ -18,11 +18,19 @@ For a mix, choose **htdemucs** for drums, bass, vocals and other. Choose **htdem
 
 For isolated tracks, select **Stem folder…** and leave batch mode off. Put aligned files named `drums.wav`, `bass.wav`, `guitar.wav`, `piano.wav`, `vocals.wav` or `other.wav` in one folder. Any supported extension works. Include only the parts you have. For separate lead and rhythm guitars, run each guitar in a separate folder.
 
+Before transcribing a single song, use **Detect now** beside **Automatic Tempo Detection** to estimate BPM from the mix or drum stem. Applying the estimate selects manual tempo. **Detect Pitch** reports the dominant pitch and estimated key for the mix or selected pitched stems. Use **Detect tuning** next to Guitar tuning or Bass tuning to find the lowest recurring pitch and suggest a compatible preset for that instrument. A mixed recording may require separation first. The lowest played pitch alone cannot identify the actual open strings. You can apply a tempo or tuning suggestion or keep your settings.
+
+Check **Advanced settings** to show stem layout, fallback tempo, separation, pitch sensitivity, single-note bass, stem cache, fret limits, drum mapping, and Groovee options. Collapsing the controls keeps their values.
+
+**Stem layout** defaults to **Whole song**. Choose **Song sections** to also save aligned clips in `section-clips/`. After transcription, click **WAV** or **MIDI** beside **Generate Ableton Set**. The available buttons depend on the exported formats. A whole-song set contains one scene. A section set contains one scene per section. In batch mode, select a completed project first.
+
+Select a stem and click **View notes**, or double-click the stem. Right-click a note and choose **Play note** to hear its pitch as a short reference tone. Drum notes play their MIDI pitch, so use a drum instrument in Live to hear kit sounds.
+
 ![Daybreak settings with drums, bass and guitar selected and drop-D tunings entered](walkthrough/tuning.png)
 
 Select at least one instrument. Stemulate saves all available WAV stems and writes note exports for the selected parts it finds. Enter a constant **MIDI tempo** from 20 to 300 BPM. The default is 120. The tempo sets MIDI timing metadata. Detected onsets retain their timing in seconds without quantization or beat detection.
 
-Enter open-string MIDI pitches from low to high. Standard guitar uses `40,45,50,55,59,64` and four-string bass uses `28,33,38,43`. The screenshot lowers each bottom string by two semitones for drop D. Use 1–12 strings and a **Maximum fret** of 1–36. The default is 24.
+Choose a guitar or bass preset, or enter 1–12 open strings from low to high in **Musical notes** or **MIDI notes**. Both fields update together. Separate notes with commas or spaces. Standard guitar uses `E2 A2 D3 G3 B3 E4` or `40,45,50,55,59,64`. Four-string bass uses `E1 A1 D2 G2` or `28,33,38,43`. Stemulate uses C4 = MIDI 60. If you omit octaves, check the resolved MIDI numbers beside the entry. Set **Maximum fret** to 1–36. The default is 24.
 
 Leave **Stem cache** checked to reuse verified separation for matching audio bytes and model in the destination’s hidden `.stemulate-cache`. Uncheck it for fresh separation. Supplied stems skip separation entirely.
 
@@ -80,7 +88,7 @@ In Ableton Live 12, set the project to the BPM in the manifest. Drag `arrangemen
 
 ![Drum map, trusted adapter and Groovee fields at the bottom of the settings panel](walkthrough/drums.png)
 
-The built-in drum estimator classifies one hit per detected onset as kick, snare or closed hi-hat. Check simultaneous hits, toms, cymbals and articulations by ear. For a Roland V-Drums module or Drum Rack, compare its assigned pitches with the [example drum map](drum-map.example.json). Edit a copy and select it under **Drum map JSON**. For example, `{"kick":36,"snare":38,"closed_hat":42}` sets the three default pitches.
+The built-in drum estimator detects drum and cymbal attacks independently. Check simultaneous hits, toms, cymbals and articulations by ear. For a Roland V-Drums module or Drum Rack, compare its assigned pitches with the [example drum map](drum-map.example.json). Edit a copy and select it under **Drum map JSON**. For example, `{"kick":36,"snare":38,"closed_hat":42}` sets those three pitches.
 
 For a local percussion engine, select a **Trusted drum adapter JSON** file. Its `argv` array names the executable, arguments and `{audio}` placeholder. Use `{"argv":["/path/to/python","/path/to/adapter.py","{audio}"]}` with the placeholder as a separate argument. The wrapper receives a PCM WAV path and returns a JSON array on stdout. Each event needs start and end seconds, a supported class and integer velocity from 1 to 127. A valid response looks like this.
 

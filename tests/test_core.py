@@ -9,9 +9,12 @@ import wave
 import numpy as np
 from stemulate.domain import Note, Config, GUITAR, BASS
 from stemulate.midi import vlq, write_midi
-from stemulate.models import drum_mapping, estimate_drums, adapter_drums
+from stemulate.models import drum_mapping, estimate_drums, adapter_drums, estimate_bpm, estimate_key, single_note_bass
 from stemulate.pipeline import discover, transcribe, export_groovee
 from stemulate.tab import place, export_tab
+from stemulate.tunings import BASS_PRESETS, GUITAR_PRESETS, parse_tuning, format_tuning
+from stemulate.analysis import analyze, pitch_histogram, tuning_suggestion
+from stemulate.audition import note_pcm
 
 def silence(path, seconds=1):
     with wave.open(str(path), "wb") as w:
@@ -86,6 +89,45 @@ class Core(unittest.TestCase):
         self.assertIsNone(placed[-1].string)
         for p in placed[:2]:
             self.assertEqual(GUITAR[p.string]+p.fret,p.note.pitch)
+    def test_note_audition_pitch_and_channels(self):
+        pcm = np.frombuffer(note_pcm(Note(0, .5, 69, 100), 44100, 2), dtype="<i2").reshape(-1, 2)
+        self.assertEqual(len(pcm), 22050)
+        np.testing.assert_array_equal(pcm[:, 0], pcm[:, 1])
+        self.assertEqual(np.abs(np.fft.rfft(pcm[:, 0])).argmax(), 220)
+
+    def test_pitch_and_tuning_preview(self):
+        rate = 8000
+        time = np.arange(rate * 2) / rate
+        samples = np.sin(2 * np.pi * 440 * 2**((26-69)/12) * time)
+        histogram = pitch_histogram(samples, rate)
+        self.assertEqual(tuning_suggestion(histogram, "bass", 4), (26, "Drop D", (26, 33, 38, 43)))
+        self.assertEqual(pitch_histogram(np.zeros(rate), rate), {})
+        self.assertIsNone(tuning_suggestion({}, "guitar", 6))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg unavailable")
+    def test_analysis_does_not_write_projects(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            source = root / "bass.wav"
+            silence(source)
+            cfg = Config(root, root / "exports")
+            for mode in ("tempo", "pitch", "tuning"):
+                self.assertEqual(analyze(cfg, mode)[1], {})
+            self.assertFalse(cfg.output.exists())
+
+    def test_tuning_presets_and_manual_entry(self):
+        for instrument, presets in (("guitar", GUITAR_PRESETS), ("bass", BASS_PRESETS)):
+            for pitches in presets.values():
+                self.assertEqual(parse_tuning(format_tuning(pitches), instrument), pitches)
+                self.assertEqual(parse_tuning(",".join(map(str, pitches)), instrument), pitches)
+        self.assertEqual(parse_tuning("D A D G", "bass"), (26, 33, 38, 43))
+        self.assertEqual(parse_tuning("B E A D G", "bass"), (23, 28, 33, 38, 43))
+        self.assertEqual(parse_tuning("D2, F#2, Bb2, D3", "guitar"), (38, 42, 46, 50))
+        self.assertEqual(parse_tuning("C4 61 D4", "guitar"), (60, 61, 62))
+        for value in ("", "D2,,A2", "H2", "128", "C10", "1 " * 13):
+            with self.assertRaises(ValueError):
+                parse_tuning(value, "bass")
+
     def test_tab_custom_tuning(self):
         p = place([Note(0,1,38,80)], (38,45,50,55,59,64))[0]
         self.assertEqual((p.string,p.fret),(0,0))
@@ -104,8 +146,118 @@ class Core(unittest.TestCase):
             self.assertEqual(drum_mapping(p)["kick"],35)
             p.write_text('{"kick":128}')
             with self.assertRaises(ValueError): drum_mapping(p)
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg unavailable")
+    def test_playable_range_and_sensitivity(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            source = root / "inputs"
+            source.mkdir()
+            with wave.open(str(source / "guitar.wav"), "wb") as wav:
+                wav.setparams((1, 2, 44100, 0, "NONE", ""))
+                wav.writeframes(np.full(44100, 1000, dtype="<i2").tobytes())
+
+            class Pitch:
+                def notes(self, name, path, tuning, *, sensitivity):
+                    self_sensitivity.append(sensitivity)
+                    return [Note(0, .5, p, 90) for p in (37, 38, 88, 89)]
+
+            self_sensitivity = []
+            cfg = Config(source, root / "out", guitar=(38, 45, 50, 55, 59, 64),
+                         limit_playable_range=True, pitch_sensitivity="low")
+            project = transcribe(cfg, lambda _: None, pitch_factory=lambda *_: Pitch())
+            self.assertEqual(self_sensitivity, ["low"])
+            manifest = json.loads((project / "manifest.json").read_text())
+            self.assertEqual(manifest["tracks"]["guitar"]["excluded_out_of_range"], 2)
+            for name in ("guitar", "arrangement"):
+                events = decode_midi(project / "midi" / f"{name}.mid")[1]
+                self.assertEqual([e[2] for e in events if e[1] == 0x90], [38, 88])
+
     def test_drum_silence(self):
         self.assertEqual(estimate_drums(np.zeros(22050),22050,drum_mapping(None)),[])
+    def test_toms_and_simultaneous_crash(self):
+        rate = 22050
+        time = np.arange(rate) / rate
+        mapping = drum_mapping(None)
+        for hz, name in [(110, "low_tom"), (160, "mid_tom"), (220, "high_tom")]:
+            tone = np.sin(2 * np.pi * hz * time) * np.exp(-10 * time)
+            notes = estimate_drums(tone, rate, mapping)
+            self.assertEqual([n.pitch for n in notes], [mapping[name]])
+        noise = np.random.default_rng(42).normal(size=rate)
+        crash = np.diff(noise, 3, prepend=[0]*3) * np.exp(-3 * time)
+        kick = np.sin(2 * np.pi * 60 * time) * np.exp(-10 * time)
+        notes = estimate_drums(kick + crash, rate, mapping)
+        self.assertEqual({n.pitch for n in notes}, {mapping["kick"], mapping["crash"]})
+        self.assertLess(abs(notes[0].start - notes[1].start), .03)
+    def test_single_note_bass_resolves_octaves_and_keeps_repeated_attacks(self):
+        rate = 44100
+        time = np.arange(rate // 2) / rate
+        tone = np.sin(2*np.pi*55*time) + 1.4*np.sin(2*np.pi*110*time) + np.sin(2*np.pi*165*time)
+        audio = np.tile(tone * np.exp(-5*time), 2)
+        notes = [Note(0, .5, 33, 80), Note(0, .5, 45, 100),
+                 Note(.5, 1, 33, 80), Note(.5, 1, 45, 100)]
+        result = single_note_bass(notes, audio, rate)
+        self.assertEqual([(n.pitch, n.start, n.end) for n in result], [(33, 0, .5), (33, .5, 1)])
+
+    def test_fast_tom_rolls(self):
+        rate = 22050
+        time = np.arange(rate // 2) / rate
+        for interval, pitches in [(.05, [160] * 12), (.065, [220]*4 + [160]*4 + [110]*4)]:
+            data = np.zeros(rate * 2)
+            for index, hz in enumerate(pitches):
+                start = round((.2 + index * interval) * rate)
+                data[start:start+len(time)] += np.sin(2*np.pi*hz*time) * np.exp(-10*time)
+            notes = estimate_drums(data, rate, drum_mapping(None))
+            expected = [{110: 45, 160: 47, 220: 50}[hz] for hz in pitches]
+            self.assertEqual([note.pitch for note in notes], expected)
+            for index, note in enumerate(notes):
+                self.assertAlmostEqual(note.start, .2 + index * interval, delta=.025)
+                self.assertLess(note.end - note.start, interval)
+
+    def test_key_detection_and_signature(self):
+        drums = [Note(0, 1, pitch, 127) for pitch in (36, 38, 42)]
+        self.assertIsNone(estimate_key({"drums": drums}))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "test.mid"
+            for pitches, name, signature in [
+                ((60, 64, 67), "C major", b"\x00\x00"),
+                ((65, 68, 72), "F minor", b"\xfc\x01"),
+            ]:
+                tracks = {"drums": drums, "piano": [Note(0, 1, pitch, 90) for pitch in pitches]}
+                key = estimate_key(tracks)
+                self.assertEqual(key["name"], name)
+                write_midi(path, tracks, 120, key=key)
+                self.assertIn((0, 255, 89, signature), decode_midi(path)[0])
+
+    def test_tempo_detection(self):
+        rate = 22050
+        self.assertIsNone(estimate_bpm(np.zeros(5 * rate), rate))
+        for bpm in (75, 100, 120, 150):
+            data = np.zeros(12 * rate)
+            data[np.arange(0, len(data), rate * 60 / bpm).astype(int)] = 1
+            self.assertAlmostEqual(estimate_bpm(data, rate), bpm, delta=1)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg unavailable")
+    def test_automatic_tempo_export_and_fallback(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            inputs = root / "inputs"
+            inputs.mkdir()
+            path = inputs / "drums.wav"
+            silence(path)
+            cfg = Config(inputs, root / "exports", auto_bpm=True, bpm=93)
+            project = transcribe(cfg, lambda _: None)
+            self.assertEqual(json.loads((project / "manifest.json").read_text())["bpm"], 93)
+            samples = np.zeros(22050 * 12, dtype="<i2")
+            samples[::13230] = 30000
+            with wave.open(str(path), "wb") as wav:
+                wav.setparams((1, 2, 22050, 0, "NONE", ""))
+                wav.writeframes(samples.tobytes())
+            project = transcribe(cfg, lambda _: None)
+            bpm = json.loads((project / "manifest.json").read_text())["bpm"]
+            self.assertAlmostEqual(bpm, 100, delta=1)
+            for name in ("drums", "arrangement"):
+                event = decode_midi(project / "midi" / f"{name}.mid")[0][0]
+                self.assertEqual(int.from_bytes(event[3], "big"), round(60e6 / bpm))
     def test_drum_adapter_schema(self):
         with tempfile.TemporaryDirectory() as d:
             import sys
