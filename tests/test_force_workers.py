@@ -31,7 +31,14 @@ class ForceWorkerTests(unittest.TestCase):
                 "time.sleep(60)\n")
             release=home/"Library"/"Application Support"/"Stemulate"/"releases"/"0.1.8.test123"/"venv"/"bin"
             release.mkdir(parents=True)
-            python=release/"python";python.symlink_to(sys.executable)
+            # The framework launcher re-execs Python.app and replaces argv[0].
+            # Run its interpreter directly so ps sees the simulated venv path.
+            executable = Path(sys.executable)
+            if sys.platform == "darwin":
+                framework = Path(sys.base_prefix) / "Resources/Python.app/Contents/MacOS/Python"
+                if framework.is_file():
+                    executable = framework
+            python=release/"python";python.symlink_to(executable)
             ready=Path(d)/"ready"
             env=dict(os.environ,HOME=str(home),PYTHONPATH=str(package.parent),TEST_READY=str(ready))
             gui=worker=unrelated=outside=None
