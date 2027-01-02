@@ -1,0 +1,19 @@
+Stemulate desktop archive
+
+Extract the entire ZIP into a writable folder. Keep the wheels folder beside the launcher.
+Use native Python 3.10 with venv and pip. Install FFmpeg and ffprobe on PATH.
+The first launch installs the bundled packages into .venv in the extracted folder.
+Later launches reuse it. The first use of a separation model may download its weights.
+
+macOS Apple Silicon
+  Install Python 3.10 and FFmpeg. Run Stemulate.command in Terminal.
+
+Linux x64
+  Install Python 3.10 with venv, ffmpeg, libsndfile and Qt's XCB system libraries.
+  Run sh stemulate.sh from the extracted directory.
+
+Windows x64
+  Install Python 3.10 with the Python Launcher. Add FFmpeg's bin folder to PATH.
+  Run Stemulate.cmd.
+
+Use a new extraction folder when updating. Keep your projects outside the app folder.

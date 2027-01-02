@@ -1,5 +1,7 @@
 # Stemulate
 
+[Help index](docs/index.md) · [Settings](docs/SETTINGS.md) · [Model training](docs/MODEL_TRAINING.md)
+
 **v0.1.11 • MIT • local song-to-MIDI and tablature workstation**
 
 Stemulate transcribes audio data into midi files and individual instrument stems.
@@ -40,8 +42,10 @@ For a no-model core/test install (no transcription of non-silent pitched audio),
 1. Choose a local audio file (WAV, MP3, FLAC, AIFF, M4A, OGG or AAC) or a folder of already isolated stems.
 2. Pick an output folder (e.g. `/Volumes/beef stew/Stemulate`).
 3. Choose separation model: six stems (guitar/piano experimental) or standard four stems. Choose CPU if you encounter MPS issues.
-4. Set the song BPM if known (default 120), guitar/bass tuning (MIDI numbers low → high), and maximum fret. This BPM is MIDI metadata, not automatic beat detection; note onset times remain in seconds.
-5. Select the instruments to transcribe. Optionally select a custom drum map, a trusted external drum adapter, or an existing Groovee MIDI import folder.
+4. Leave **Project Tempo** and both **Tunings** on **Auto** for estimates, or enter a BPM and choose presets or custom notes. The fallback tempo defaults to 120 BPM. **Detect instruments** previews available parts. **Stemulate → Save Preset…** and **Load Preset…** store and restore the main window settings in JSON. The CLI tempo equivalent is `transcribe --auto-bpm --bpm 120`.
+5. Select the instruments to transcribe. Enable **Limit MIDI to playable range** to exclude guitar and bass pitches outside the configured strings and maximum fret. **Pitch sensitivity** defaults to Standard. Try Low to reduce unwanted notes or High to pick up quieter ones. The CLI equivalents are `--limit-playable-range` and `--pitch-sensitivity low`. Optionally select a custom drum map, a trusted external drum adapter, or an existing Groovee MIDI import folder.
+   **Single-note bass** is enabled by default. It tracks the fundamental across short detection gaps while preserving clear new attacks and rests. For chords or layered bass, disable it or use `--polyphonic-bass`.
+   Stemulate estimates a single major or minor key from the transcribed pitched notes. It displays the result and saves it in the project manifest and MIDI key signatures. Drum-only or ambiguous material can leave the key undetermined.
 6. Stem cache is on by default: matching source bytes and separation model reuse verified local WAV stems from the output folder's hidden .stemulate-cache directory. Uncheck the cache to force a fresh separation. All stems remain in the project, even if you select only some for MIDI/tab.
 7. Click **Transcribe**. The desktop stays responsive; progress is stage-based and indeterminate. Current release has no mid-job cancellation; wait for completion. Click **Open output** to find the exports.
 
@@ -101,6 +105,16 @@ Drag `arrangement.mid` into Arrangement View (or individual files onto dedicated
 
 For the optional Ableton MCP bridge, see [integrations](docs/INTEGRATIONS.md). It discovers the actual available tools before any explicit tool call. No Ableton server command names are guessed.
 
+### Experimental song deconstruction
+
+Export synchronized WAV and optional MIDI clips from an existing Stemulate project without rerunning models:
+
+```bash
+stemulate-cli sections "/path/to/completed-project"
+```
+
+Supports automatic energy-based section candidates, fixed-length bar loops and editable named markers. See [Song Deconstruction](docs/SONG_DECONSTRUCTION.md) for examples, the scene manifest and manual Ableton import.
+
 ### Groovee and Roland V-Drums
 
 Supply an existing Groovee import/reference folder in the UI or pass `--groovee-dir` to export a uniquely named copy of the drum MIDI. Existing copies are not overwritten. This is a filesystem adapter, not a verified Groovee API integration.
@@ -117,12 +131,13 @@ See [integrations](docs/INTEGRATIONS.md) for drum-map JSON and the external mode
 | FFmpeg PCM conversion and project manifest | Implemented; tested |
 | Demucs four/six-stem separation and MPS → CPU retry | Adapter implemented; actual model inference not tested here |
 | Basic Pitch instrument-specific frequency/threshold profiles | Implemented; real ONNX load and silence inference tested |
-| Default drum detection (kick, snare, closed hat) | Experimental onset/spectral estimator, not a trained model |
+| Default drum detection (kick, snare, three tom ranges, closed/open hat, crash, ride) | Experimental multiband onset and decay estimator |
 | External dedicated drum transcription model | Configured JSON/argv interface; no bundled trained drum model |
 | Groovee file copy | Implemented; test passes |
 | Ableton manual MIDI import | Implemented as standard MIDI export; Live not tested |
 | Ableton MCP stdio discovery/call | Optional generic CLI adapter; live server not tested |
-| Tempo/key/section recognition, multi-guitar identification, Guitar Pro/MusicXML export, embedded playback, app bundle | Not implemented |
+| Synchronized song-section WAV/MIDI export | Experimental CLI; energy/constant-grid candidates and manual markers; Live not tested |
+| Automatic downbeat and semantic section recognition, multi-guitar identification, Guitar Pro/MusicXML export, embedded playback | Not implemented |
 
 The six-source model is upstream experimental; piano and isolated guitar may be poor. Basic Pitch is instrument-agnostic: profiles tailor detection thresholds/ranges but are not separately trained models. Distortion, layered chords, bleed, transients, unusual tunings and polyphonic drums are difficult. Tabs approximate fingering; validate by ear. No claims of note accuracy on real songs have been made.
 
@@ -134,7 +149,15 @@ python -m unittest discover -s tests -v
 QT_QPA_PLATFORM=offscreen python tests/gui_smoke.py  # desktop extra installed
 ```
 
-See [BMAD-style plan](docs/BMAD.md), [architecture](docs/ARCHITECTURE.md), [verification](docs/VERIFICATION.md) and [integration contracts](docs/INTEGRATIONS.md). The included CI workflow tests the dependency-light core on Linux and macOS when pushed to GitHub. No remote repository has been created. The archive includes the local Git repository.
+See [BMAD-style plan](docs/BMAD.md), [architecture](docs/ARCHITECTURE.md), [verification](docs/VERIFICATION.md) and [integration contracts](docs/INTEGRATIONS.md). The core workflow tests Linux and macOS on pushes and pull requests.
+
+### Desktop build archives
+
+On GitHub, open **Actions → Desktop builds → Run workflow** and select the branch containing the build scripts. Pushing a tag starting with `v` also triggers a build. Each job builds on its native runner, installs the archive into a clean folder and checks the CLI, model imports, ONNX loading, a silent stem transcription and the offscreen desktop. Download the verified platform ZIP from the run's **Artifacts** section. The workflow does not publish a GitHub Release.
+
+The archives target Apple Silicon macOS, Linux x64 and Windows x64. Each includes a launcher, the Stemulate wheel and its Python dependencies. Use native Python 3.10 with venv and pip, and install FFmpeg and ffprobe on PATH. Extract the entire ZIP to a writable location and follow `INSTALL.txt`. The first launch creates a local environment from the bundled wheels. Demucs may download model weights on first use. The Linux and Windows archives use CPU builds of PyTorch.
+
+To build locally on a supported system with Python 3.10 and network access, run `python packaging/desktop/build.py` and then `python packaging/desktop/verify.py` with a single archive in `dist/`. The existing macOS installer and local test app use separate build scripts.
 
 ## Upstream projects
 
@@ -149,7 +172,7 @@ The MIT license covers this application's own code, not dependencies, model chec
 ## v0.1.2 workflow improvements
 
 - Settings, checkboxes, paths, tuning and cache preference persist with Qt settings.
-- **Previous project…** accepts a prior Stemulate project (including v0.1.0/0.1.1 projects) and bypasses Demucs. **Reuse these stems** selects the just-completed project. Selected missing stems are reported and skipped; selecting only unavailable stems yields an error.
+- **Stemulate → Load Project…** opens a saved workspace or a completed project’s manifest. Choose **Reuse these stems** to bypass Demucs. Selected missing stems are reported and skipped; selecting only unavailable stems yields an error.
 - The automatic cache matches SHA-256 of supplied input bytes, separation model and cache schema. Complete stem sets are stored atomically and verified against their WAV checksums when reused. Cache is local to the chosen output folder and uses additional disk space; with Stemulate closed, remove the hidden .stemulate-cache directory if you want to free that space. This does not remove exported project stems. Cache off neither reads nor writes the cache.
 - Progress assigns estimated weight to separation (45%), selected stems (50%) and export (5%); Demucs progress and completed pitch windows refine the estimate. ETA is rough and may be recalculated, especially during retry or model initialization.
 - Known optional-runtime warnings and intermediate progress noise are hidden from the desktop, but the full raw diagnostics are captured in app.log when launched by the macOS app launcher.
@@ -159,7 +182,7 @@ The MIT license covers this application's own code, not dependencies, model chec
 
 The app, distribution, Python package and CLI are now Stemulate: use
 `stemulate`, `stemulate-cli`, and `python -m stemulate.gui`. The new desktop launcher is Stemulate.app.
-Existing StemScribe projects remain compatible with Previous project… and
+Existing StemScribe projects remain compatible with stem folder input and
 Reuse these stems. As of v0.1.4, the default output is always ~/Stemulate. A saved previous default of ~/StemScribe migrates once to ~/Stemulate; custom paths remain unchanged. The first GUI launch copies missing
 preferences from the legacy Qt settings once, without changing the old
 preferences. Existing .stemscribe-cache directories are reused if present;
@@ -270,8 +293,8 @@ python packaging/macos-gui/build_installer.py --wheel /path/stemulate-0.1.7-py3-
 ## v0.1.8 — visual refresh
 
 Stemulate's original fragmented-wave icon is now bundled in the desktop package,
-the graphical setup app and the installed macOS application. The **Appearance**
-selector offers Midnight (default dark theme) and Daybreak (light theme).
+the graphical setup app and the installed macOS application. **View → Theme**
+offers Midnight, Daybreak and Sepia. The initial choice follows the system light or dark preference.
 The chosen theme is saved locally, and each instrument has its own accent color.
 The transcription engine, project paths and file formats are unchanged.
 

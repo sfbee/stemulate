@@ -5,4 +5,8 @@ __pycache__/
 .venv/
 build/
 dist/
+# Local test builds, including copies outside build/.
+live-set-test/
+live-set-test-[0-9]*/
+Stemulate Live Set Test*.app/
 .DS_Store

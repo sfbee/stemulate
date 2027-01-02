@@ -2,7 +2,7 @@
 
 ## Drum model adapter
 
-The built-in detector classifies spectral-flux peaks into kick, snare or closed hi-hat. It is **not a learned model**; it cannot reliably distinguish simultaneous hits, toms/ride/crash, open/closed hats or articulations. For a trained model, write a small wrapper around your locally installed percussion transcription engine and configure a trusted JSON file, for example:
+The built-in detector estimates kick, snare, low/mid/high toms, closed/open hats, crash and ride. It analyzes drum and cymbal attacks separately to allow simultaneous hits. Check cymbal decay, tom pitch and overlapping hits by ear. For a trained model, write a small wrapper around your locally installed percussion transcription engine and configure a trusted JSON file, for example:
 
 ```json
 {"argv": ["/path/to/venv/bin/python", "/path/to/your_drum_adapter.py", "{audio}"]}
@@ -10,7 +10,7 @@ The built-in detector classifies spectral-flux peaks into kick, snare or closed 
 
 No wrapper for a particular third-party trained drum model is bundled. The adapter receives an absolute PCM WAV path and must write ONLY a JSON array to stdout. Diagnostics go to stderr. An empty array means no events. Each event needs start and end seconds, class (see drum-map.example.json), and integer velocity 1–127; end must exceed start. The pipeline maps the class to MIDI pitches and clips events to stem duration. Adapter errors abort the project rather than invent notes. Only use adapter commands you trust: they execute locally with your permissions.
 
-Custom maps override named classes in docs/drum-map.example.json. The defaults are General MIDI approximations, not a Roland-specific setup. Check your V-Drums module mapping and Ableton Drum Rack pad pitches, then adjust. The estimator uses only three of these classes; external adapters may use any supported class.
+Custom maps override named classes in docs/drum-map.example.json. The defaults are General MIDI approximations, not a Roland-specific setup. Check your V-Drums module mapping and Ableton Drum Rack pad pitches, then adjust. External adapters may also use rim, pedal hat and ride bell.
 
 ## Groovee
 

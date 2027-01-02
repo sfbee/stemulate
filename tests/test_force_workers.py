@@ -14,7 +14,8 @@ HELPER = Path(__file__).resolve().parents[1]/"packaging"/"macos-gui"/"stop-worke
 class ForceWorkerTests(unittest.TestCase):
     def test_paused_orphan_and_children_stopped_unrelated_process_preserved(self):
         with tempfile.TemporaryDirectory() as d:
-            home=Path(d)/"Mac home"; home.mkdir()
+            # macOS can report the physical /private/var path for a /var symlink.
+            home=Path(d).resolve()/"Mac home"; home.mkdir()
             package=Path(d)/"modules"/"stemulate";package.mkdir(parents=True)
             (package/"__init__.py").touch()
             (package/"gui.py").write_text("import time\ntime.sleep(60)\n")
@@ -30,7 +31,14 @@ class ForceWorkerTests(unittest.TestCase):
                 "time.sleep(60)\n")
             release=home/"Library"/"Application Support"/"Stemulate"/"releases"/"0.1.8.test123"/"venv"/"bin"
             release.mkdir(parents=True)
-            python=release/"python";python.symlink_to(sys.executable)
+            # The framework launcher re-execs Python.app and replaces argv[0].
+            # Run its interpreter directly so ps sees the simulated venv path.
+            executable = Path(sys.executable)
+            if sys.platform == "darwin":
+                framework = Path(sys.base_prefix) / "Resources/Python.app/Contents/MacOS/Python"
+                if framework.is_file():
+                    executable = framework
+            python=release/"python";python.symlink_to(executable)
             ready=Path(d)/"ready"
             env=dict(os.environ,HOME=str(home),PYTHONPATH=str(package.parent),TEST_READY=str(ready))
             gui=worker=unrelated=outside=None
@@ -50,7 +58,10 @@ class ForceWorkerTests(unittest.TestCase):
                 os.killpg(worker.pid,signal.SIGSTOP)
                 listed=subprocess.check_output(["/bin/bash",str(HELPER),"--list"],env=env,text=True)
                 targets={int(line.split()[0]) for line in listed.splitlines()}
-                self.assertEqual(targets,{gui.pid,worker.pid,*children},listed)
+                if targets != {gui.pid,worker.pid,*children}:
+                    pids = ",".join(str(pid) for pid in (gui.pid,worker.pid,*children))
+                    commands = subprocess.check_output(["/bin/ps","-ww","-p",pids,"-o","pid=,command="],text=True)
+                    self.fail(f"Expected all fixture processes. Listed {listed!r}; ps reported {commands!r}")
                 report=subprocess.run(["/bin/bash",str(HELPER)],env=env,text=True,capture_output=True,timeout=30)
                 self.assertEqual(report.returncode,0,report.stdout+report.stderr)
                 self.assertIn("force stopping",report.stdout)

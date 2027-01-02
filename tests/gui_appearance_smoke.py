@@ -12,7 +12,8 @@ def ready(window, app):
     assert not window.windowIcon().isNull()
     assert window.theme.currentText()=="Midnight"
     source,output=window.source.text(),window.output.text()
-    for theme in ("Daybreak","Midnight","Daybreak"):
+    for theme in ("Daybreak","Sepia","Midnight","Daybreak"):
+        assert window.theme.findText(theme) >= 0
         window.theme.setCurrentText(theme)
         app.processEvents()
         assert app.palette().color(QPalette.ColorRole.Window)==QColor(colors(theme)["bg"])
@@ -21,7 +22,7 @@ def ready(window, app):
     assert window.source.text()==source and window.output.text()==output
     window.theme.setCurrentText("Midnight")
     window.preferences.sync()
-    print("Bundled icon, both themes, preference and render verified.")
+    print("Bundled icon, all themes, preference and render verified.")
     QTimer.singleShot(0, app.quit)
 
 assert main(on_ready=ready)==0

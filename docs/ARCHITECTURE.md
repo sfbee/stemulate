@@ -42,7 +42,7 @@ flowchart TD
 
 ## Stable output contract (schema version 1)
 
-Time fields in seconds from local recording start; MIDI note 0–127, velocity 1–127. For SMF timing, round seconds × PPQ × 1e6 / tempo. Note offsets are at least one tick long. Musical section inference and quantization are intentionally absent. Silence yields empty events rather than fabricated notes.
+Time fields in seconds from local recording start; MIDI note 0–127, velocity 1–127. For SMF timing, round seconds × PPQ × 1e6 / tempo. Note offsets are at least one tick long. The transcription pipeline does not perform musical section inference or quantization. A separate experimental CLI section exporter provides energy-contrast suggestions and manual/fixed-grid slices. Silence yields empty events rather than fabricated notes.
 
 All file paths in manifest are relative to project root, source_name is the basename only. Project directory is unique per run. A failure before publish discards staging. Groovee copy is a post-publish best-effort action; a copy error leaves the project intact and is logged.
 
@@ -129,3 +129,13 @@ worker descendants and dedicated worker groups, individually revalidates
 PID/start time/command before signaling, and uses bounded TERM/CONT then
 KILL escalation. Unrecognized processes are not terminated. No project
 directories are scanned or deleted.
+
+## Experimental section export
+
+`sections.py` is a separate postprocessing command, not a new transcription
+pipeline stage. It inspects common PCM frame geometry, reads existing event
+CSVs, plans intervals, streams exact WAV slices and reuses the SMF writer
+with a bounded duration. The scene manifest and editable markers describe
+the exported intervals. The output is staged in a new directory and
+published only on success. No DAW API is invoked. See
+[Song Deconstruction](SONG_DECONSTRUCTION.md) for commands and limitations.

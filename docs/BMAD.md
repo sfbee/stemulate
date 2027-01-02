@@ -87,3 +87,25 @@ Source in local Git; MIT license; documented constraints; named input routing; r
   Terminal only for required Homebrew authorization or explicit fallback.
 - S16: Avoid repeatedly attempting the known incompatible MPS path on pinned
   macOS PyTorch while preserving explicit MPS experimentation and CPU retry.
+
+## Experimental story: Song Deconstruction
+
+- S17: As a musician with an already completed Stemulate project, export
+  synchronized instrument clips by section so I can audition them as Live
+  scenes without rerunning expensive models.
+- Analyst/PM: POC scope is local files, manual markers, fixed-bar loops,
+  and energy-contrast suggestions. No new transcription, beat detection,
+  semantic labels, Live Set mutation, GUI changes or release build.
+- Architecture: a standalone section exporter reuses PCM WAVs, event CSVs
+  and the existing MIDI writer; all clips share a sample-frame boundary grid.
+  Scene metadata contains relative paths and editable marker times.
+- Acceptance: every source sample survives concatenated slices unchanged;
+  MIDI events are rebased/clipped, with appropriate crossing-note behavior
+  and original pitch/velocity; final partial bars and silence are supported;
+  source disagreement and existing destinations fail safely.
+- QA: synthetic fixtures and core regression suite; actual Live import,
+  macOS, real supplied recording and section quality need manual validation
+  before promoting this POC. See [feature notes](SONG_DECONSTRUCTION.md).
+- Follow-up stories: beat/downbeat and repeated-section analysis, waveform
+  editor and background GUI job, verified Ableton clip/scene adapter,
+  Groovee interoperability.

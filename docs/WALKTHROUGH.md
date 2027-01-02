@@ -10,21 +10,47 @@ For an existing 0.1.7 installation, choose **Quick offline update**. Both paths 
 
 ![Midnight theme with a single WAV selected and the default transcription settings](walkthrough/mix.png)
 
-Use **Appearance** to switch between Midnight and Daybreak. Stemulate remembers the theme. Choose **Audio file…** for one local mix in WAV, MP3, FLAC, AIFF, AIF, M4A, OGG or AAC format. Set **Save projects** with **Browse…**. The default is `~/Stemulate`. Each run creates a separate project. The first mix may trigger a model download. Audio processing runs locally.
+Use **View → Theme** to switch between Midnight, Daybreak and Sepia. Stemulate follows the system light or dark preference until you choose a theme. Choose **Choose input → Audio file…** for one local mix in WAV, MP3, FLAC, AIFF, AIF, M4A, OGG or AAC format. Set **Save projects** with **Browse…**. The default is `~/Stemulate`. Each run creates a separate project. The first mix may trigger a model download. Audio processing runs locally.
 
 ## Set up a mix or a stem folder
 
-For a mix, choose **htdemucs** for drums, bass, vocals and other. Choose **htdemucs_6s** to estimate guitar and piano separately as well. The extra parts are experimental. Layered sounds can bleed into other stems. Start with **auto** for separation. On a supported Mac it can use MPS and retry on CPU after a failure. Choose **cpu** to avoid GPU separation. Both pitch runtime options use the isolated Basic Pitch ONNX CPU worker.
+In the main window, choose **htdemucs** for drums, bass, vocals and other. Choose **htdemucs_6s** to estimate guitar and piano separately as well. The extra parts are experimental. Layered sounds can bleed into other stems. Start with **auto** for separation. On a supported Mac it can use MPS and retry on CPU after a failure. Choose **cpu** to avoid GPU separation. Both pitch runtime options use the isolated Basic Pitch ONNX CPU worker.
 
 For isolated tracks, select **Stem folder…** and leave batch mode off. Put aligned files named `drums.wav`, `bass.wav`, `guitar.wav`, `piano.wav`, `vocals.wav` or `other.wav` in one folder. Any supported extension works. Include only the parts you have. For separate lead and rhythm guitars, run each guitar in a separate folder.
 
+Before transcribing a single song, use **Detect Tempo** beside **Project Tempo** to estimate BPM from the mix or drum stem. Applying the estimate selects manual tempo. **Detect Pitch** reports the dominant pitch and estimated key for the mix or selected pitched stems. Use **Detect tuning** next to Guitar tuning or Bass tuning to find the lowest recurring pitch and suggest a compatible preset for that instrument. A mixed recording may require separation first. The lowest played pitch alone cannot identify the actual open strings. You can apply a tempo or tuning suggestion or keep your settings.
+
+Check **Advanced settings** to show stem layout, fallback tempo, separation device, pitch sensitivity, single-note bass, stem cache, fret limits, drum mapping, and Groovee options. Collapsing the controls keeps their values.
+
+**Stem layout** defaults to **Whole song**. Choose **Song sections** to also save aligned clips in `section-clips/`. After transcription, select **WAV** or **MIDI**, then click **Generate Ableton Set**. The available formats depend on the exported stems. A whole-song set contains one scene. A section set contains one scene per section. In batch mode, select a completed project first.
+
+For a matching single-song project or existing section export, choose **Overwrite**, **Save as new**, or **Cancel**. Overwrite stages the new export first and keeps the previous folder beside it as a hidden `.stemulate-previous-…` recovery copy. Batch mode creates separate projects for each song.
+
+Select a stem and click **View notes**, or double-click the stem. Right-click a note and choose **Play note** to hear its pitch as a short reference tone. Drum notes play their MIDI pitch, so use a drum instrument in Live to hear kit sounds.
+
 ![Daybreak settings with drums, bass and guitar selected and drop-D tunings entered](walkthrough/tuning.png)
 
-Select at least one instrument. Stemulate saves all available WAV stems and writes note exports for the selected parts it finds. Enter a constant **MIDI tempo** from 20 to 300 BPM. The default is 120. The tempo sets MIDI timing metadata. Detected onsets retain their timing in seconds without quantization or beat detection.
+**Stemulate → Settings → Separation** offers genre presets for Metal, Rock, Punk, EDM, Soft, Acoustic, Jazz, Hip-hop and Pop. These are starting points for experimentation. They use the same pretrained models. More Demucs shifts average multiple passes. Higher overlap blends more of each chunk boundary. Both increase processing time. Shorter segments reduce memory use. Rescale lowers peaks to fit the output range, while Clamp clips peaks.
 
-Enter open-string MIDI pitches from low to high. Standard guitar uses `40,45,50,55,59,64` and four-string bass uses `28,33,38,43`. The screenshot lowers each bottom string by two semitones for drop D. Use 1–12 strings and a **Maximum fret** of 1–36. The default is 24.
+TorchAudio Hann and Kaiser resampling apply when a mix needs conversion to 44.1 kHz. Filter width controls the resampling filter. The optional high-pass can reduce rumble but may also cut low bass. **Reset to defaults** restores FFmpeg resampling, no high-pass, one shift, 25% overlap, automatic segment length, Rescale and the six-stem model. Click **Save** to apply changes. Named stem folders bypass these settings.
 
-Leave **Stem cache** checked to reuse verified separation for matching audio bytes and model in the destination’s hidden `.stemulate-cache`. Uncheck it for fresh separation. Supplied stems skip separation entirely.
+**Project Tempo** defaults to **Auto**. Enter 20–300 BPM to override detection. MIDI uses a constant tempo and preserves note timing in seconds. Named stem folders select their available parts automatically. For a mix, click **Detect instruments** to preview the selection or let Stemulate check the separated stems when you transcribe. Changing a checkbox manually takes over instrument selection.
+
+Use **Stemulate → Save Preset…** and **Load Preset…** to store and restore main window settings, including paths and advanced options, in a JSON file. **Stemulate → Settings…** sets default folders for projects, album libraries, input, presets, section exports, drum configurations and Groovee.
+
+**View → Theme → Custom** previews changes as you enter colors or use the picker. Save a named theme or cancel to restore the previous palette. Stemulate writes the three default palettes to `~/.stemulate/themes/` when missing and rereads the directory when you open the theme menu. Copy a palette to a new `NAME.toml` file and edit the hex colors, or start with a partial override such as
+
+```toml
+base = "Midnight"
+accent = "#64e1d0"
+
+[stems]
+bass = "#b4e28d"
+```
+
+Both tunings default to **Auto**. Stemulate estimates a compatible preset from the lowest recurring pitch and uses standard tuning when it cannot find one. Choose a guitar or bass preset, or enter 1–12 open strings from low to high in **Musical notes** or **MIDI notes**. Both fields update together. Press ▶ to hear each open string in order. Separate notes with commas or spaces. Standard guitar uses `E2 A2 D3 G3 B3 E4` or `40,45,50,55,59,64`. Four-string bass uses `E1 A1 D2 G2` or `28,33,38,43`. Stemulate uses C4 = MIDI 60. If you omit octaves, check the resolved MIDI numbers beside the entry. Set **Maximum fret** to 1–36. The default is 24.
+
+Leave **Stem cache** checked to reuse verified separation for matching audio bytes, model and separation settings in the destination’s hidden `.stemulate-cache`. Uncheck it for fresh separation. Supplied stems skip separation entirely.
 
 ## Follow a transcription
 
@@ -46,11 +72,17 @@ Click **Open output**, double-click a result row or follow the **Saved** link in
 
 ![Local input changed to the saved project after clicking Reuse these stems](walkthrough/reuse.png)
 
-Click **Reuse these stems** to load the current project as input. To load an older project, choose **Previous project…** and select the folder containing `manifest.json` and `stems/`. Legacy StemScribe projects work too. Change the tuning, instruments or drum map and click **Transcribe** to produce a new project without another separation pass.
+**Stemulate → Save Project…** saves the current settings and a link to the selected results in a `.stemulate` file. Keep the linked output folder in place. **Load Project…** opens that file or a completed project’s `manifest.json`. Click **Reuse these stems** to use the project’s WAVs as input.
+
+Open **Clip player** after transcription. Select one clip per instrument and use **Play selected**, or press ▶ on a row to play the whole section. The player uses exported WAVs when present and a simple tone preview for MIDI-only parts. Whole-song projects have one row. **Stop** ends playback.
+
+**Cancel transcription** stops the active job and discards its unfinished output. In a batch, completed projects remain available. **Stop after current file** lets the active file finish first.
+
+Legacy StemScribe projects work as stem folders too. Change the tuning, instruments or drum map and click **Transcribe** to produce a new project without another separation pass.
 
 ## Process an album
 
-Choose **WAV batch folder…**. Confirm **Batch mode** is checked. Each WAV directly inside the folder becomes a separate job, in case-insensitive alphabetical order. Nested folders and other formats are skipped. All songs share the same settings, including tempo.
+Choose **Choose input → WAV batch folder…**. The input menu displays **WAV batch**. Each WAV directly inside the folder becomes a separate job, in case-insensitive alphabetical order. Nested folders and other formats are skipped. All songs share the same settings, including tempo.
 
 ![Batch settings with River and Sessions inferred from the folder name](walkthrough/album.png)
 
@@ -80,7 +112,7 @@ In Ableton Live 12, set the project to the BPM in the manifest. Drag `arrangemen
 
 ![Drum map, trusted adapter and Groovee fields at the bottom of the settings panel](walkthrough/drums.png)
 
-The built-in drum estimator classifies one hit per detected onset as kick, snare or closed hi-hat. Check simultaneous hits, toms, cymbals and articulations by ear. For a Roland V-Drums module or Drum Rack, compare its assigned pitches with the [example drum map](drum-map.example.json). Edit a copy and select it under **Drum map JSON**. For example, `{"kick":36,"snare":38,"closed_hat":42}` sets the three default pitches.
+The built-in drum estimator detects drum and cymbal attacks independently. Check simultaneous hits, toms, cymbals and articulations by ear. For a Roland V-Drums module or Drum Rack, compare its assigned pitches with the [example drum map](drum-map.example.json). Edit a copy and select it under **Drum map JSON**. For example, `{"kick":36,"snare":38,"closed_hat":42}` sets those three pitches.
 
 For a local percussion engine, select a **Trusted drum adapter JSON** file. Its `argv` array names the executable, arguments and `{audio}` placeholder. Use `{"argv":["/path/to/python","/path/to/adapter.py","{audio}"]}` with the placeholder as a separate argument. The wrapper receives a PCM WAV path and returns a JSON array on stdout. Each event needs start and end seconds, a supported class and integer velocity from 1 to 127. A valid response looks like this.
 
